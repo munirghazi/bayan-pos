@@ -157,3 +157,26 @@ def test_file_vendor_can_be_mapped_to_an_existing_consignor(client):
     # and can be edited on the consignor
     u = client.put(f"/api/consignment/consignors/{con['id']}", headers=h, json={"odoo_name": "  Zarkashat  "}).json()
     assert u["odoo_name"] == "Zarkashat"
+
+
+def test_grouped_export_with_vendor_in_category(client):
+    """Bayinat's real export: grouped by category, «منتجات تحت التصريف - <vendor>», no vendor column."""
+    h = login(client)
+    tag = secrets.token_hex(2)
+    cat = f"منتجات تحت التصريف - زركشات {tag}"
+    data = _xlsx([
+        ["Name", "Internal Reference", "Barcode", "Sales Price", "Cost", "Product Category", "Quantity On Hand",
+         "Unit of Measure"],
+        [f"{cat} (2)", None, None, 28, 20, None, 70, None],                  # group subtotal row
+        [f"ستاند {tag}", None, f"0624{tag}921", 14, 10, cat, 50, "Units"],
+        [f"صندوق {tag}", None, f"0624{tag}011", 14, 10, cat, 20, "Units"],
+    ])
+    d = _preview(client, h, data).json()
+    assert d["vendor_from_category"] is True and d["skipped_group_rows"] == 1 and len(d["rows"]) == 2
+    assert d["rows"][0]["vendor"] == f"زركشات {tag}" and d["rows"][0]["barcode"] == f"0624{tag}921"
+    out = client.post("/api/consignment/import/commit", headers=h, json={
+        "rows": d["rows"], "price_includes_vat": True, "create_missing_vendors": True,
+        "new_vendor_model": "fixed", "supplier_price_source": "cost"}).json()
+    assert out["imported"] == 2
+    lot = client.get(f"/api/consignment/lookup?code=0624{tag}921", headers=h).json()
+    assert lot["unit_price"] == 14.0 and lot["pricing_model"] == "fixed" and lot["supplier_price"] == 10

@@ -59,7 +59,9 @@ def get_dashboard(db: Session = Depends(get_db), current_user: User = Depends(ge
     # stock of its own, so it is judged by how many can be assembled now.
     from kits import available_quantity
     low_stock, memo = [], {}
-    for p in db.query(Product).filter(Product.is_active == True).all():  # noqa: E712
+    # consigned items are not the shop's stock: their quantity lives on the consignment lots
+    for p in db.query(Product).filter(Product.is_active == True,  # noqa: E712
+                                      Product.is_consignment == False).all():  # noqa: E712
         avail = available_quantity(db, p, memo)
         if avail <= float(p.reorder_level or 5):
             low_stock.append((p, avail))
