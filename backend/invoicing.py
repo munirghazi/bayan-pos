@@ -28,9 +28,9 @@ from decimal import Decimal, ROUND_HALF_UP
 from fastapi import HTTPException
 from sqlalchemy import text
 
-# ZATCA's specified PIH for the first document of a chain.
-INITIAL_PIH = ("NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRk"
-               "NGU5MWI0NjcyOWQ3M2EyN2YzNDkyMQ==")
+# ZATCA's specified PIH for the first document of a chain (the earlier literal
+# here had a corrupted tail; the single correct definition now lives in zatca).
+from zatca.constants import INITIAL_PIH  # noqa: E402
 
 DOC_INVOICE = "INV"
 DOC_CREDIT_NOTE = "CN"

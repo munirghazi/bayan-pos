@@ -291,7 +291,17 @@ def main():
         if name == "delete":
             p.add_argument("--yes", action="store_true", help="confirm permanent deletion")
 
+    zt = sub.add_parser("zatca-selftest",
+                        help="Check the ZATCA Phase 2 engine end-to-end against ZATCA's public sandbox")
+    zt.add_argument("--mode", choices=["both", "hex", "raw"], default="both",
+                    help="signing mode(s) to try (default both)")
+    zt.add_argument("-v", "--verbose", action="store_true", help="print the signed XML too")
+
     args = parser.parse_args()
+    if args.command == "zatca-selftest":           # no database needed
+        from zatca import selftest
+        modes = ("hex", "raw") if args.mode == "both" else (args.mode,)
+        return selftest.run("sandbox", modes=modes, verbose=args.verbose)
     db = SessionLocal()
     try:
         if args.command == "list":
