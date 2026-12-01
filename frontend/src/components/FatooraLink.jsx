@@ -158,6 +158,134 @@ function OnboardModal({ reg, environments, onClose, onDone }) {
   );
 }
 
+const DOC_STATUS = {
+  pending: { label: 'بانتظار الإرسال', tone: 'amber' },
+  reported: { label: 'تم الإبلاغ', tone: 'green' },
+  warning: { label: 'تم مع ملاحظات', tone: 'blue' },
+  rejected: { label: 'مرفوضة', tone: 'red' },
+  failed: { label: 'تعذر الإرسال — ستُعاد', tone: 'red' },
+};
+
+function Phase2Card({ data, reload }) {
+  const p2 = data.phase2 || {};
+  const [busy, setBusy] = useState(false);
+  const [docs, setDocs] = useState([]);
+  const [sending, setSending] = useState(false);
+  const active = data.registers.filter((r) => r.unit?.status === 'active');
+  const testEnv = active.filter((r) => r.unit.environment !== 'production');
+  const counts = p2.documents || {};
+  const waiting = (counts.pending || 0) + (counts.failed || 0);
+
+  const loadDocs = () => zatcaAPI.documents().then(({ data }) => setDocs(data)).catch(() => {});
+  useEffect(() => { loadDocs(); }, [p2.enabled]);
+
+  const toggle = async () => {
+    const on = !p2.enabled;
+    const msg = on
+      ? 'تفعيل المرحلة الثانية: كل فاتورة وإشعار دائن سيُوقَّع إلكترونياً من صندوق مربوط، ولن تقبل الصناديق غير المربوطة أي بيع. متابعة؟'
+      : 'إيقاف المرحلة الثانية يعيد إصدار فواتير المرحلة الأولى. لا توقفها إلا لعطل طارئ وبعد التنسيق مع المحاسب. متابعة؟';
+    if (!window.confirm(msg)) return;
+    setBusy(true);
+    try {
+      await zatcaAPI.setPhase2(on);
+      toast.success(on ? 'تم تفعيل المرحلة الثانية' : 'تم إيقاف المرحلة الثانية');
+      reload();
+    } catch (e) { toast.error(apiError(e, 'تعذر التغيير')); }
+    finally { setBusy(false); }
+  };
+
+  const sendNow = async () => {
+    setSending(true);
+    try {
+      const { data: out } = await zatcaAPI.reportNow();
+      const msg = `أُبلغ ${out.reported + out.warning}، مرفوضة ${out.rejected}، تعذر ${out.failed}`;
+      if (out.rejected || out.failed) toast.error(msg); else toast.success(msg || 'لا شيء للإرسال');
+      reload(); loadDocs();
+    } catch (e) { toast.error(apiError(e, 'تعذر الإرسال')); }
+    finally { setSending(false); }
+  };
+
+  return (
+    <Card className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-bold text-gray-800 flex items-center gap-2">
+            إصدار فواتير المرحلة الثانية
+            {p2.enabled ? <Badge tone="green">مفعّل</Badge> : <Badge>غير مفعّل</Badge>}
+          </h3>
+          {p2.enabled && p2.since && <p className="text-xs text-gray-500 mt-0.5">منذ {fmtDate(p2.since)}</p>}
+        </div>
+        <Button variant={p2.enabled ? 'danger' : 'primary'} size="sm" loading={busy} onClick={toggle}
+          disabled={!p2.enabled && active.length === 0}>
+          {p2.enabled ? 'إيقاف' : 'تفعيل'}
+        </Button>
+      </div>
+      {!p2.enabled && active.length === 0 && (
+        <p className="text-sm text-gray-500">اربط صندوقاً واحداً على الأقل ليتاح التفعيل.</p>
+      )}
+      {testEnv.length > 0 && (
+        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-xl p-3 flex gap-2">
+          <HiOutlineExclamation className="text-lg shrink-0 mt-0.5" />
+          <span>صناديق مربوطة على بيئة تجريبية ({testEnv.map((r) => r.name).join('، ')}): فواتيرها موقعة بشهادة تجريبية ولا تُعتمد لدى الهيئة. استخدمها للتجربة فقط.</span>
+        </p>
+      )}
+      {(p2.registers_not_linked || []).length > 0 && (
+        <p className="text-sm text-gray-600">
+          صناديق غير مربوطة{p2.enabled ? ' (لا يمكنها البيع الآن)' : ' (لن تستطيع البيع بعد التفعيل)'}: {p2.registers_not_linked.map((r) => r.name).join('، ')}
+        </p>
+      )}
+
+      {(p2.enabled || docs.length > 0) && (
+        <div className="pt-3 border-t space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-2 text-sm">
+              {Object.entries(DOC_STATUS).map(([k, v]) => (
+                <Badge key={k} tone={counts[k] ? v.tone : 'gray'}>{v.label}: {counts[k] || 0}</Badge>
+              ))}
+            </div>
+            <Button size="sm" variant="secondary" icon={<HiOutlineRefresh />} loading={sending} onClick={sendNow}
+              disabled={!waiting}>إرسال الآن ({waiting})</Button>
+          </div>
+          <p className="text-xs text-gray-500">يجب إبلاغ الهيئة بالفواتير المبسطة خلال 24 ساعة من إصدارها. الإرسال التلقائي الدوري يأتي في التحديث القادم؛ حتى ذلك الحين اضغط «إرسال الآن» يومياً.</p>
+          {docs.length > 0 && (
+            <div className="overflow-x-auto border rounded-xl max-h-72">
+              <table className="w-full text-xs">
+                <thead className="bg-gray-50 text-gray-500 sticky top-0">
+                  <tr>
+                    <th className="text-right px-3 py-2 font-medium">المستند</th>
+                    <th className="text-right px-3 py-2 font-medium">الصندوق</th>
+                    <th className="text-right px-3 py-2 font-medium">العدّاد</th>
+                    <th className="text-right px-3 py-2 font-medium">المبلغ</th>
+                    <th className="text-right px-3 py-2 font-medium">الحالة</th>
+                    <th className="text-right px-3 py-2 font-medium">ملاحظات الهيئة</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {docs.map((d) => {
+                    const st = DOC_STATUS[d.status] || { label: d.status, tone: 'gray' };
+                    const msgs = [...(d.last_response?.errors || []), ...(d.last_response?.warnings || [])];
+                    return (
+                      <tr key={d.id} className="border-t border-gray-100 align-top">
+                        <td className="px-3 py-2"><span className="font-mono" dir="ltr">{d.number}</span>
+                          <span className="text-gray-400"> · {d.doc_kind === 'credit' ? 'إشعار دائن' : 'فاتورة'}</span></td>
+                        <td className="px-3 py-2">{d.register_name || '—'}</td>
+                        <td className="px-3 py-2 font-mono">{d.icv}</td>
+                        <td className="px-3 py-2">{Number(d.total).toFixed(2)}</td>
+                        <td className="px-3 py-2"><Badge tone={st.tone}>{st.label}</Badge></td>
+                        <td className="px-3 py-2 text-gray-500 max-w-xs" dir="ltr">{msgs.join(' | ') || d.last_response?.body || ''}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function FatooraLink() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -199,11 +327,12 @@ export default function FatooraLink() {
           كل صندوق بيع يُسجَّل لدى هيئة الزكاة والضريبة والجمارك كوحدة إصدار فواتير مستقلة، له شهادته وعدّاد فواتيره.
           يتم الربط على بيئة المحاكاة أولاً، ثم على الإنتاج.
         </p>
-        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-xl p-3 flex gap-2">
-          <HiOutlineExclamation className="text-lg shrink-0 mt-0.5" />
-          الربط وحده لا يغيّر الفواتير الحالية. توقيع الفواتير وإرسالها إلى المنصة يُفعَّل في التحديث القادم بعد نجاح الربط.
+        <p className="text-sm text-gray-600 leading-7">
+          الخطوات: ١) اربط الصناديق ٢) فعّل «إصدار فواتير المرحلة الثانية» ٣) تأكد من إرسال الفواتير إلى المنصة خلال 24 ساعة.
         </p>
       </Card>
+
+      <Phase2Card data={data} reload={load} />
 
       <Card className="space-y-3">
         <div className="flex items-center justify-between">

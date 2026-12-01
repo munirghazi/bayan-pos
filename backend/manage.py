@@ -170,6 +170,32 @@ def cmd_identity(db, args):
     return 0
 
 
+def cmd_zatca_report(db, args):
+    """Report pending / failed Phase 2 documents, tenant by tenant (RLS pinned per tenant)."""
+    import zatca_reporting as zr
+    tenants = db.query(Tenant).order_by(Tenant.id).all()
+    if args.tenant:
+        tenants = [t for t in tenants if t.slug == args.tenant]
+        if not tenants:
+            print(f"no tenant {args.tenant}")
+            return 1
+    bad = 0
+    for t in tenants:
+        _pin(db, t.id)
+        n = db.execute(text("SELECT count(*) FROM zatca_documents WHERE status IN ('pending','failed')")).scalar()
+        if not n:
+            continue
+        out = zr.report_pending(db, limit=args.limit)
+        print(f"{t.slug}: reported {out['reported']}, warning {out['warning']}, "
+              f"rejected {out['rejected']}, failed {out['failed']}")
+        for it in out["items"]:
+            if it["status"] in ("rejected", "failed"):
+                bad += 1
+                print(f"   {it['number']}: {it['status']} HTTP {it.get('http')} "
+                      + "; ".join(it.get("errors") or []) + (it.get("body") or it.get("error") or ""))
+    return 1 if bad else 0
+
+
 def cmd_platform_admin(db, args):
     import getpass
     from datetime import datetime, timezone
@@ -297,6 +323,11 @@ def main():
                     help="signing mode(s) to try (default both)")
     zt.add_argument("-v", "--verbose", action="store_true", help="print the signed XML too")
 
+    zr_ = sub.add_parser("zatca-report",
+                         help="Report signed Phase 2 documents to ZATCA (every tenant, or one)")
+    zr_.add_argument("--tenant", help="tenant slug (default: all tenants with pending documents)")
+    zr_.add_argument("--limit", type=int, default=500, help="max documents per tenant per run")
+
     args = parser.parse_args()
     if args.command == "zatca-selftest":           # no database needed
         from zatca import selftest
@@ -318,6 +349,8 @@ def main():
             return cmd_identity(db, args)
         elif args.command == "platform-admin":
             return cmd_platform_admin(db, args)
+        elif args.command == "zatca-report":
+            return cmd_zatca_report(db, args)
     finally:
         db.close()
 

@@ -26,6 +26,7 @@ from stock import record_movement, to_base_qty
 from perms import require_perm
 
 import consignment_calc as cc
+import zatca_issue as zi
 
 router = APIRouter()
 
@@ -222,6 +223,11 @@ def issue_sale(db, request: SaleCreate, user, exclude_draft_id: int | None = Non
     """Issue the invoice and commit. Raises HTTPException on any rule violation."""
     prep = prepare_sale(db, request, user, exclude_draft_id)
     totals, seller, priced = prep["totals"], prep["seller"], prep["priced"]
+    unit = None
+    if seller["vat_registered"] and zi.phase2_enabled(db):
+        # Phase 2: the register's EGS unit signs this invoice (locked until commit)
+        unit = zi.active_unit(db, prep["register_id"])
+        priced, totals = zi.reprice([{**ln, "name": ln["product"].name} for ln in priced])
     lines, change, _ = pay.validate_payments(db, request_payments(request, totals["total"]),
                                              totals["total"], inv.SALE_PAYMENT_METHODS)
 
@@ -240,6 +246,12 @@ def issue_sale(db, request: SaleCreate, user, exclude_draft_id: int | None = Non
                        totals["total"], totals["vat_amount"])
           if seller["vat_registered"] else None)
     first_card = next((l["card_ref"] for l in lines if l["method"] == "card"), None)
+    z = None
+    if unit is not None:
+        z = zi.sign_document(
+            db, unit, kind="invoice", number=alloc.number, uuid=uid, issued_at=issued_at,
+            lines=priced, payments=[l["method"] for l in lines], register_id=prep["register_id"])
+        qr = z["qr"]           # the receipt carries the Phase 2 QR
 
     sale = Sale(
         user_id=user.id, register_id=prep["register_id"], location_id=prep["location_id"],
@@ -285,6 +297,8 @@ def issue_sale(db, request: SaleCreate, user, exclude_draft_id: int | None = Non
                 retail_net=float(due["retail_net"]), supplier_net=float(due["supplier_net"]),
                 supplier_vat=float(due["supplier_vat"]), vat_registered=due["vat_registered"],
                 note=f"بيع {float(item_data['quantity']):g} × {item_data['product'].name} — {sale.invoice_number}"))
+    if z is not None:
+        zi.record_document(db, z, sale_id=sale.id)
     inv.commit_allocation(db, alloc, doc_hash)
 
     for leaf_id, need in prep["leaf_demand"].items():

@@ -259,6 +259,9 @@ export const zatcaAPI = {
   status: () => api.get('/zatca/status'),
   onboard: (registerId, data) => api.post(`/zatca/registers/${registerId}/onboard`, data),
   reset: (registerId) => api.post(`/zatca/registers/${registerId}/reset`),
+  setPhase2: (enabled) => api.post('/zatca/phase2', { enabled }),
+  documents: (status) => api.get('/zatca/documents', { params: { status: status || undefined, limit: 50 } }),
+  reportNow: () => api.post('/zatca/report-now'),
 };
 
 export function apiError(err, fallback = 'حدث خطأ') {

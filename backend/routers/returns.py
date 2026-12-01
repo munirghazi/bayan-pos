@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from database import (get_db, Sale, SaleItem, Product, Return, ReturnItem, ConsignmentItem,
                       ConsignmentLedger)
 import consignment_calc as cc
+import zatca_issue as zi
 from routers.auth import get_current_user, require_admin, User
 from perms import require_perm
 from tenant_audit import tenant_audit
@@ -237,6 +238,12 @@ def create_return(req: ReturnCreate, db: Session = Depends(get_db),
     seller = dict(sale.seller or {})
     if not seller:
         seller = inv.seller_snapshot(db)
+    unit, cn_register = None, req.register_id or sale.register_id
+    if sale.is_tax_invoice and zi.phase2_enabled(db):
+        # Phase 2: the credit note is signed by the issuing register's EGS unit
+        unit = zi.active_unit(db, cn_register)
+        lines, zt = zi.reprice(lines)
+        total, vat = zt["total"], zt["vat_amount"]
     alloc = inv.allocate(db, sale.location_id, inv.DOC_CREDIT_NOTE)
     issued_at = inv.utcnow()
     uid = inv.new_uuid()
@@ -249,9 +256,16 @@ def create_return(req: ReturnCreate, db: Session = Depends(get_db),
     })
     qr = (inv.zatca_qr(seller.get("name"), seller.get("vat_number"), issued_at, total, vat)
           if sale.is_tax_invoice else None)
+    z = None
+    if unit is not None:
+        z = zi.sign_document(
+            db, unit, kind="credit", number=alloc.number, uuid=uid, issued_at=issued_at,
+            lines=lines, payments=[refund_method], register_id=cn_register,
+            billing_reference=sale.invoice_number, reason=(req.reason or "").strip())
+        qr = z["qr"]
 
     ret = Return(
-        sale_id=sale.id, user_id=user.id, register_id=req.register_id,
+        sale_id=sale.id, user_id=user.id, register_id=(cn_register if unit is not None else req.register_id),
         location_id=sale.location_id,
         credit_note_number=alloc.number, credit_note_seq=alloc.seq,
         original_invoice_number=sale.invoice_number, is_tax_invoice=sale.is_tax_invoice,
@@ -270,6 +284,8 @@ def create_return(req: ReturnCreate, db: Session = Depends(get_db),
                           consignment_item_id=ln.get("consignment_item_id")))
         if ln.get("consignment_item_id"):
             _reverse_consignment(db, sale, ret, ln)
+    if z is not None:
+        zi.record_document(db, z, return_id=ret.id)
     inv.commit_allocation(db, alloc, doc_hash)
 
     for leaf_id, qty in leaf_restock.items():

@@ -3,12 +3,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+import zatca_issue as zi
 import zatca_onboarding as zo
+import zatca_reporting as zr
 from database import Register, get_db
 from routers.auth import User, require_admin
 from tenant_audit import tenant_audit
 
 router = APIRouter()
+
+
+class Phase2Request(BaseModel):
+    enabled: bool
 
 
 class OnboardRequest(BaseModel):
@@ -27,6 +33,7 @@ def _register(db: Session, register_id: int) -> Register:
 def status(db: Session = Depends(get_db), _: User = Depends(require_admin)):
     regs = db.query(Register).order_by(Register.location_id, Register.id).all()
     return {
+        "phase2": zi.status(db),
         "seller": zo.seller_check(db),
         "environments": [{"key": k, "label": v} for k, v in zo.ENVIRONMENTS.items()],
         "registers": [{
@@ -61,3 +68,27 @@ def reset(register_id: int, db: Session = Depends(get_db), user: User = Depends(
         raise HTTPException(status_code=e.status, detail=e.message)
     tenant_audit(db, user, "zatca.reset", target=f"register:{register_id}")
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- release 2k
+
+@router.post("/phase2")
+def set_phase2(body: Phase2Request, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    out = zi.set_phase2(db, body.enabled)
+    tenant_audit(db, user, "zatca.phase2", detail="on" if body.enabled else "off")
+    return out
+
+
+@router.get("/documents")
+def documents(status: str | None = None, limit: int = 100, db: Session = Depends(get_db),
+              _: User = Depends(require_admin)):
+    return zr.recent(db, min(max(limit, 1), 500), status)
+
+
+@router.post("/report-now")
+def report_now(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    out = zr.report_pending(db, limit=200)
+    tenant_audit(db, user, "zatca.report_now",
+                 detail=f"reported {out['reported']}, warning {out['warning']}, "
+                        f"rejected {out['rejected']}, failed {out['failed']}")
+    return out

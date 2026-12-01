@@ -203,6 +203,12 @@ const Receipt = forwardRef(({ sale, type = 'sale', donation = null, creditNote =
                   <span>ضريبة القيمة المضافة{vatRates.length === 1 ? ` (${vatRates[0]}%)` : ''}</span>
                   <span>{money(doc.vat_amount)} <SarIcon size={11} /></span>
                 </div>
+                {Math.abs(Number(doc.total) - Number(doc.subtotal) - Number(doc.vat_amount)) >= 0.005 && (
+                  <div className="flex justify-between text-xs text-gray-500">
+                    <span>فرق التقريب</span>
+                    <span dir="ltr">{(Number(doc.total) - Number(doc.subtotal) - Number(doc.vat_amount)).toFixed(2)}</span>
+                  </div>
+                )}
               </>
             )}
             <div className="flex justify-between font-bold text-base pt-1 border-t border-gray-200">

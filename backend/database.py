@@ -109,6 +109,8 @@ class TenantSettings(Base):
     address_proof_number = Column(String(30), nullable=True)
     address_proof_expiry = Column(Date, nullable=True)
     show_en_address = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    zatca_phase2 = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    zatca_phase2_since = Column(DateTime(timezone=True), nullable=True)
     receipt_thanks = Column(String(200), nullable=True)   # closing line (default by entity group)
     region = Column(String(100), nullable=True)           # المنطقة
     website = Column(String(200), nullable=True)
