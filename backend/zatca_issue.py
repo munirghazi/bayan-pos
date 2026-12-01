@@ -92,18 +92,29 @@ def sign_document(db: Session, unit, *, kind: str, number: str, uuid: str, issue
     if not key or not pcsid:
         raise HTTPException(status_code=500, detail=(
             "تعذر قراءة شهادة الصندوق (هل تغيّر SECRET_KEY؟) — أعد ربط الصندوق بمنصة فاتورة"))
+    creds = signing.Credentials.from_csid(key, pcsid["binarySecurityToken"])
+    seller = zo.build_seller(db)
+    cert_vat = signing.certificate_vat_number(creds.certificate())
+    if cert_vat and cert_vat != seller.vat_number:
+        if unit["environment"] == "sandbox":
+            # ZATCA's developer sandbox issues every unit the same TEST certificate: its documents
+            # must carry the certificate's test VAT number to be accepted (dry runs only).
+            seller.vat_number = cert_vat
+        else:
+            raise HTTPException(status_code=400, detail=(
+                f"الرقم الضريبي للمنشأة ({seller.vat_number}) لا يطابق شهادة الصندوق لدى فاتورة "
+                f"({cert_vat}). أعد ربط الصندوق بعد تصحيح الرقم الضريبي"))
     icv = int(unit["icv"] or 0) + 1
     pih = unit["last_hash"] or INITIAL_PIH
     doc = ubl.Document(
         doc_type=kind, number=number, uuid=str(uuid), issued_at=issued_at, icv=icv, pih=pih,
-        seller=zo.build_seller(db), lines=_ubl_lines(lines),
+        seller=seller, lines=_ubl_lines(lines),
         payments=[m for m in dict.fromkeys(payments) if m] or ["cash"],
         billing_reference=billing_reference, reason=reason)
     try:
         xml, totals = ubl.build(doc)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"تعذر إنشاء الفاتورة الإلكترونية: {e}")
-    creds = signing.Credentials.from_csid(key, pcsid["binarySecurityToken"])
     signed = signing.sign(xml, creds, mode=SIGN_MODE)
     db.execute(text("UPDATE zatca_egs SET icv = :icv, last_hash = :h, updated_at = now() WHERE id = :id"),
                {"icv": icv, "h": signed.invoice_hash, "id": unit["id"]})

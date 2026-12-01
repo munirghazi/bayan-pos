@@ -179,12 +179,13 @@ def cmd_zatca_report(db, args):
         if not tenants:
             print(f"no tenant {args.tenant}")
             return 1
-    bad = 0
+    bad = sent = 0
     for t in tenants:
         _pin(db, t.id)
         n = db.execute(text("SELECT count(*) FROM zatca_documents WHERE status IN ('pending','failed')")).scalar()
         if not n:
             continue
+        sent += n
         out = zr.report_pending(db, limit=args.limit)
         print(f"{t.slug}: reported {out['reported']}, warning {out['warning']}, "
               f"rejected {out['rejected']}, failed {out['failed']}")
@@ -193,6 +194,8 @@ def cmd_zatca_report(db, args):
                 bad += 1
                 print(f"   {it['number']}: {it['status']} HTTP {it.get('http')} "
                       + "; ".join(it.get("errors") or []) + (it.get("body") or it.get("error") or ""))
+    if not sent:
+        print("nothing to report: no pending or failed documents")
     return 1 if bad else 0
 
 

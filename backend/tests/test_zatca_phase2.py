@@ -37,7 +37,11 @@ def _cert_for(csr_b64: str) -> str:
     csr = x509.load_pem_x509_csr(base64.b64decode(csr_b64))
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "TSTZEINVOICE-CA")])
     now = datetime.now(timezone.utc)
-    cert = (x509.CertificateBuilder().subject_name(csr.subject).issuer_name(name)
+    subject = csr.subject
+    if FakeFatoora.force_vat:        # like ZATCA's developer sandbox: one fixed test identity
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"TST-886431145-{FakeFatoora.force_vat}"),
+                             x509.NameAttribute(x509.ObjectIdentifier("2.5.4.97"), FakeFatoora.force_vat)])
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(name)
             .public_key(csr.public_key()).serial_number(x509.random_serial_number())
             .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=365))
             .sign(_CA_KEY, hashes.SHA256()))
@@ -46,6 +50,7 @@ def _cert_for(csr_b64: str) -> str:
 
 class FakeFatoora:
     report_status = 200
+    force_vat = None
     reported: list = []
     _last_csr = None
 
@@ -82,7 +87,7 @@ class FakeFatoora:
 
 @pytest.fixture(autouse=True)
 def fake(monkeypatch):
-    FakeFatoora.report_status, FakeFatoora.reported = 200, []
+    FakeFatoora.report_status, FakeFatoora.reported, FakeFatoora.force_vat = 200, [], None
     monkeypatch.setattr(zo, "client_factory", FakeFatoora)
 
 
@@ -278,3 +283,22 @@ def test_reporting_outbox(client):
     assert _doc(sale_id=s4["id"])["attempts"] == 1
     docs = client.get("/api/zatca/documents?status=rejected", headers=h).json()
     assert docs and docs[0]["number"] == s4["invoice_number"] and docs[0]["last_response"]["errors"]
+
+
+def test_sandbox_certificate_vat_is_used_and_mismatch_refused_elsewhere(client):
+    h = login(client)
+    client.post("/api/zatca/phase2", headers=h, json={"enabled": True})
+    FakeFatoora.force_vat = "399999999900003"
+    rid = _register(client, h)                                  # sandbox unit, test certificate
+    p = _product(client, h, 23)
+    sale = _sell(client, h, rid, [(p, 1)])
+    assert sale.status_code == 200, sale.text
+    root = etree.fromstring(_doc(sale_id=sale.json()["id"])["signed_xml"].encode())
+    vat = root.findtext("cac:AccountingSupplierParty/cac:Party/cac:PartyTaxScheme/cbc:CompanyID", namespaces=NS)
+    assert vat == "399999999900003"
+    assert signing.parse_qr(sale.json()["qr_data"])[2].decode() == "399999999900003"
+    # the same mismatch on a simulation unit is refused before anything is consumed
+    _sql("UPDATE zatca_egs SET environment = 'simulation' WHERE register_id = :r", r=rid)
+    r = _sell(client, h, rid, [(p, 1)])
+    assert r.status_code == 400 and "لا يطابق شهادة الصندوق" in r.json()["detail"]
+    assert _sql("SELECT icv FROM zatca_egs WHERE register_id = :r", r=rid).scalar() == 1

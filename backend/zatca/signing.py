@@ -82,6 +82,27 @@ def certificate_digest(certificate_b64: str) -> str:
     return base64.b64encode(hashlib.sha256(certificate_b64.encode()).hexdigest().encode()).decode()
 
 
+def certificate_vat_number(cert: x509.Certificate) -> str | None:
+    """The VAT number a CSID certificate is issued for (SAN dirName UID, then the subject's
+    organizationIdentifier, then any 3…3 number in the subject). ZATCA refuses documents
+    whose seller VAT differs from it (certificate-permissions)."""
+    import re
+    uid = x509.ObjectIdentifier("0.9.2342.19200300.100.1.1")
+    try:
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        for name in san.get_values_for_type(x509.DirectoryName):
+            for attr in name.get_attributes_for_oid(uid):
+                if re.fullmatch(r"3\d{13}3", attr.value):
+                    return attr.value
+    except x509.ExtensionNotFound:
+        pass
+    for attr in cert.subject.get_attributes_for_oid(x509.ObjectIdentifier("2.5.4.97")):
+        if re.fullmatch(r"3\d{13}3", attr.value):
+            return attr.value
+    m = re.search(r"3\d{13}3", cert.subject.rfc4514_string())
+    return m.group(0) if m else None
+
+
 def issuer_name(cert: x509.Certificate) -> str:
     return ", ".join(rdn.rfc4514_string() for rdn in cert.issuer.rdns[::-1])
 
