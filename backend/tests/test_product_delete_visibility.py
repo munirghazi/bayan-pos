@@ -83,7 +83,7 @@ def test_component_of_active_kit_cannot_be_archived(client):
 
 def test_supplier_with_history_is_archived_not_deleted(client):
     h = login(client)
-    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد له تعامل"}).json()["id"]
+    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد له تعامل " + __import__("secrets").token_hex(3)}).json()["id"]
     pid = client.post("/api/products/", headers=h, json={"name": "منتج مورّد", "price": 3, "stock": 0,
                                                          "default_supplier_id": sid}).json()["id"]
     r = client.delete(f"/api/suppliers/{sid}", headers=h)
@@ -98,7 +98,7 @@ def test_supplier_with_history_is_archived_not_deleted(client):
     assert sid in [s["id"] for s in client.get("/api/suppliers/?archived=true", headers=h).json()]
     assert client.post(f"/api/suppliers/{sid}/restore", headers=h).status_code == 200
     # a supplier with nothing attached can be deleted for real
-    empty = client.post("/api/suppliers/", headers=h, json={"name": "مورّد فارغ"}).json()["id"]
+    empty = client.post("/api/suppliers/", headers=h, json={"name": "مورّد فارغ " + __import__("secrets").token_hex(3)}).json()["id"]
     assert client.delete(f"/api/suppliers/{empty}", headers=h).status_code == 200
 
 

@@ -32,7 +32,7 @@ def units(client, h):
 
 
 def compliant_supplier(client, h):
-    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد استلام"}).json()["id"]
+    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد استلام " + __import__("secrets").token_hex(3)}).json()["id"]
     for dt in ("cr", "vat", "national_address"):
         client.put(f"/api/suppliers/{sid}/document", headers=h,
                    json={"doc_type": dt, "number": VALID_DOC[dt], "expiry_date": FUTURE})

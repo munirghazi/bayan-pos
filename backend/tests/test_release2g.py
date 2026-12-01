@@ -59,7 +59,7 @@ def test_bundle_availability_is_the_scarcest_component(client):
 def test_bundle_cannot_be_purchased_or_stocked(client):
     h = login(client)
     a, b, kit = _bundle(client, h)
-    sup = client.post("/api/suppliers/", headers=h, json={"name": "مورّد سلال"}).json()["id"]
+    sup = client.post("/api/suppliers/", headers=h, json={"name": "مورّد سلال " + __import__("secrets").token_hex(3)}).json()["id"]
     r = client.post("/api/purchase-orders/", headers=h, json={
         "supplier_id": sup, "lines": [{"product_id": kit["id"], "quantity": 3, "unit_cost": 20}]})
     assert r.status_code == 400 and "لا يُشترى" in r.json()["detail"]

@@ -24,7 +24,7 @@ def login(client, tenant="bayan"):
 
 def test_create_with_master_fields_and_low_stock(client):
     h = login(client)
-    sup = client.post("/api/suppliers/", headers=h, json={"name": "مورّد المنتجات"}).json()["id"]
+    sup = client.post("/api/suppliers/", headers=h, json={"name": "مورّد المنتجات " + __import__("secrets").token_hex(3)}).json()["id"]
 
     p = client.post("/api/products/", headers=h, json={
         "name": "أرز", "price": 20, "stock": 8,

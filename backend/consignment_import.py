@@ -32,6 +32,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 import consignment_calc as cc
+from names import norm_name
 from database import Consignor, ConsignmentIntake, ConsignmentItem, Product, Supplier
 
 MAX_ROWS = 5000
@@ -116,6 +117,13 @@ def detect(headers: list) -> dict:
     return out
 
 
+def vendor_of_category(category: str) -> str:
+    """«منتجات تحت التصريف - زركشات الفن» -> «زركشات الفن»; «All / Consignment / Lolwah» -> «Lolwah»."""
+    c = category.split("/")[-1].strip()
+    parts = re.split(r"\s+[-–—]\s+", c)
+    return parts[-1].strip() if len(parts) > 1 else c
+
+
 def preview(db: Session, data: bytes, filename: str, mapping: dict | None = None) -> dict:
     table = [r for r in read_table(data, filename) if any(_text(c) for c in r)]
     if len(table) < 2:
@@ -132,10 +140,22 @@ def preview(db: Session, data: bytes, filename: str, mapping: dict | None = None
         i = cols.get(f)
         return r[int(i)] if i is not None and int(i) < len(r) else None
 
+    categories = {_text(cell(r, "category")) for r in body} - {""}
+    vendor_from_category = "vendor" not in cols and "category" in cols
     rows: list[dict] = []
+    skipped_groups = 0
     for n, r in enumerate(body, start=2):
         name = _text(cell(r, "name"))
         vendor = _text(cell(r, "vendor"))
+        category = _text(cell(r, "category"))
+        # a grouped export ("Group By" in Odoo) adds a subtotal row per group: «<group> (8)»
+        group = re.sub(r"\s*\(\d+\)\s*$", "", name)
+        if name and group != name and not category and not _text(cell(r, "barcode")) \
+                and (group in categories or not categories):
+            skipped_groups += 1
+            continue
+        if vendor_from_category and category:
+            vendor = vendor_of_category(category)
         if not name:
             if rows and vendor and not rows[-1]["vendor"]:       # extra vendor row of the product above
                 rows[-1]["vendor"] = vendor
@@ -149,9 +169,9 @@ def preview(db: Session, data: bytes, filename: str, mapping: dict | None = None
 
     consignors = {}
     for c in db.query(Consignor).all():
-        consignors[c.name.strip()] = c
+        consignors[norm_name(c.name)] = c
         if c.odoo_name:
-            consignors[c.odoo_name.strip()] = c          # the Odoo spelling wins
+            consignors[norm_name(c.odoo_name)] = c          # the Odoo spelling wins
     vendors = sorted({r["vendor"] for r in rows if r["vendor"]})
     for r in rows:
         for k in ("price", "cost", "qty", "vendor_price"):
@@ -161,10 +181,12 @@ def preview(db: Session, data: bytes, filename: str, mapping: dict | None = None
         "mapping": {k: int(v) for k, v in cols.items()},
         "fields": [{"key": k, "label": v} for k, v in LABELS.items()],
         "rows": rows,
-        "vendors": [{"name": v, "consignor_id": consignors[v.strip()].id if v.strip() in consignors else None,
-                     "consignor_name": consignors[v.strip()].name if v.strip() in consignors else None,
+        "vendors": [{"name": v, "consignor_id": consignors[norm_name(v)].id if norm_name(v) in consignors else None,
+                     "consignor_name": consignors[norm_name(v)].name if norm_name(v) in consignors else None,
                      "rows": sum(1 for r in rows if r["vendor"] == v)} for v in vendors],
         "rows_without_vendor": sum(1 for r in rows if not r["vendor"]),
+        "vendor_from_category": vendor_from_category,
+        "skipped_group_rows": skipped_groups,
     }
 
 
@@ -201,12 +223,12 @@ def commit(db: Session, rows: list[dict], opts: dict) -> dict:
     by_name, by_id = {}, {}
     for c in db.query(Consignor).all():
         by_id[c.id] = c
-        by_name[c.name.strip()] = c
+        by_name[norm_name(c.name)] = c
         if c.odoo_name:
-            by_name[c.odoo_name.strip()] = c
+            by_name[norm_name(c.odoo_name)] = c
     for vname, cid in (opts.get("vendor_map") or {}).items():      # file vendor -> existing consignor
         if cid and int(cid) in by_id:
-            by_name[vname.strip()] = by_id[int(cid)]
+            by_name[norm_name(vname)] = by_id[int(cid)]
             if vname.strip() != by_id[int(cid)].name.strip():
                 by_id[int(cid)].odoo_name = vname.strip()[:200]    # remembered for the next import
     default = (db.query(Consignor).filter(Consignor.id == opts.get("default_consignor_id")).first()
@@ -220,13 +242,22 @@ def commit(db: Session, rows: list[dict], opts: dict) -> dict:
         commission = float(opts.get("new_vendor_commission") or 0)
         if not (0 <= commission <= 100):
             raise HTTPException(status_code=400, detail="نسبة العمولة يجب أن تكون بين 0 و 100")
-        for v in sorted({(r.get("vendor") or "").strip() for r in rows} - set(by_name) - {""}):
-            sup = Supplier(name=v[:200], is_active=True, vat_registered=False, registration_type="cr")
-            db.add(sup); db.flush()
+        suppliers = {norm_name(x.name): x for x in db.query(Supplier).all()}
+        linked = {c.supplier_id for c in by_id.values() if c.supplier_id}
+        wanted = {}
+        for r in rows:
+            v = (r.get("vendor") or "").strip()
+            if v and norm_name(v) not in by_name:
+                wanted.setdefault(norm_name(v), v)            # one consignor per spelling variant
+        for key, v in sorted(wanted.items()):
+            sup = suppliers.get(key)
+            if sup is None or sup.id in linked:
+                sup = Supplier(name=v[:200], is_active=True, vat_registered=False, registration_type="cr")
+                db.add(sup); db.flush()
             c = Consignor(name=v[:200], supplier_id=sup.id, default_pricing_model=model,
                           default_commission_percent=commission, odoo_name=v[:200])
             db.add(c); db.flush()
-            by_name[v] = c
+            by_name[key] = c
             created_vendors.append(v)
 
     taken = {b for (b,) in db.query(ConsignmentItem.barcode).filter(
@@ -236,7 +267,7 @@ def commit(db: Session, rows: list[dict], opts: dict) -> dict:
     vat_factor = Decimal("1.15") if not opts.get("price_includes_vat") else Decimal("1")
     seen, plan, skipped = set(), {}, []
     for r in rows:
-        consignor = by_name.get((r.get("vendor") or "").strip()) or default
+        consignor = by_name.get(norm_name(r.get("vendor"))) or default
         problems = _row_problems(r, opts, consignor, seen, taken)
         if problems:
             if not opts.get("skip_invalid"):

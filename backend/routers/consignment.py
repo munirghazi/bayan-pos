@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import consignment_calc as cc
+from names import norm_name
 from database import (get_db, Consignor, ConsignmentIntake, ConsignmentItem,
                       ConsignmentLedger, Supplier, SupplierDocument, Product)
 from routers.auth import get_current_user, User
@@ -106,6 +107,14 @@ def _supplier(db, c: Consignor) -> Supplier | None:
     return db.query(Supplier).filter(Supplier.id == c.supplier_id).first() if c.supplier_id else None
 
 
+def _duplicate_consignor(db, name: str | None, exclude_id: int | None = None):
+    key = norm_name(name)
+    for c in db.query(Consignor).all():
+        if c.id != exclude_id and key and (norm_name(c.name) == key or norm_name(c.odoo_name) == key):
+            return c
+    return None
+
+
 def _check_model(model: str | None):
     if model is not None and model not in cc.MODELS:
         raise HTTPException(status_code=400, detail="طريقة التسعير غير صحيحة")
@@ -186,13 +195,24 @@ def create_consignor(req: ConsignorCreate, db: Session = Depends(get_db),
         name = linked.name if linked else ""
     if not name:
         raise HTTPException(status_code=400, detail="الاسم مطلوب")
+    dup = _duplicate_consignor(db, name)
+    if dup is not None:
+        raise HTTPException(status_code=409, detail=f"يوجد مورّد أمانات بهذا الاسم: «{dup.name}» — استخدم «تعديل»")
     _check_model(req.default_pricing_model)
     if not (0 <= (req.default_commission_percent or 0) <= 100):
         raise HTTPException(status_code=400, detail="نسبة العمولة يجب أن تكون بين 0 و 100")
+    if req.supplier_id is None:
+        # a supplier file with the same name already exists: link it instead of a second one
+        same = next((x for x in db.query(Supplier).all() if norm_name(x.name) == norm_name(name)), None)
+        if same is not None:
+            req.supplier_id = same.id
     if req.supplier_id is not None:
         sup = db.query(Supplier).filter(Supplier.id == req.supplier_id).first()
         if not sup:
             raise HTTPException(status_code=400, detail="المورّد غير موجود")
+        taken = db.query(Consignor).filter(Consignor.supplier_id == sup.id).first()
+        if taken is not None:
+            raise HTTPException(status_code=409, detail=f"هذا المورّد مرتبط بمورّد أمانات آخر: «{taken.name}»")
         if "vat_registered" in req.model_fields_set or req.vat_number:
             _set_vat(db, sup, req.vat_registered if "vat_registered" in req.model_fields_set else None,
                      req.vat_number, req.registration_type if "registration_type" in req.model_fields_set else None)
@@ -215,6 +235,11 @@ def update_consignor(cid: int, req: ConsignorUpdate, db: Session = Depends(get_d
                      user: User = Depends(require_perm("consignment"))):
     c = _consignor_or_404(db, cid)
     data = req.model_dump(exclude_unset=True)
+    for key in ("name", "odoo_name"):
+        if data.get(key):
+            dup = _duplicate_consignor(db, data[key], exclude_id=c.id)
+            if dup is not None:
+                raise HTTPException(status_code=409, detail=f"يوجد مورّد أمانات بهذا الاسم: «{dup.name}»")
     _check_model(data.get("default_pricing_model"))
     if data.get("default_commission_percent") is not None and not (0 <= data["default_commission_percent"] <= 100):
         raise HTTPException(status_code=400, detail="نسبة العمولة يجب أن تكون بين 0 و 100")
@@ -235,6 +260,21 @@ def update_consignor(cid: int, req: ConsignorUpdate, db: Session = Depends(get_d
         setattr(c, f, v)
     db.commit(); db.refresh(c)
     return _c_dict(db, c)
+
+
+@router.delete("/consignors/{cid}")
+def delete_consignor(cid: int, db: Session = Depends(get_db),
+                     user: User = Depends(require_perm("consignment"))):
+    """Delete a consignor that never had goods or movements (e.g. a duplicate)."""
+    c = _consignor_or_404(db, cid)
+    used = (db.query(ConsignmentItem).filter(ConsignmentItem.consignor_id == cid).first() is not None
+            or db.query(ConsignmentLedger).filter(ConsignmentLedger.consignor_id == cid).first() is not None)
+    if used:
+        raise HTTPException(status_code=409, detail="لا يمكن حذف مورّد له أصناف أو حركات — أوقفه بدلاً من ذلك")
+    db.query(ConsignmentIntake).filter(ConsignmentIntake.consignor_id == cid).delete()
+    db.delete(c)
+    db.commit()
+    return {"ok": True}
 
 
 # ---------- intake ----------

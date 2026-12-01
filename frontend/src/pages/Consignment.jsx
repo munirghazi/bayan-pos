@@ -38,6 +38,15 @@ export default function Consignment({ embedded = false }) {
     consignmentAPI.getStock().then(({ data }) => setStock(data)).catch(() => {});
   };
 
+  const removeConsignor = async (r) => {
+    if (!window.confirm(`حذف «${r.name}»؟ يُسمح فقط بمورّد بلا أصناف ولا حركات.`)) return;
+    try {
+      await consignmentAPI.deleteConsignor(r.consignor_id);
+      toast.success('تم الحذف');
+      load();
+    } catch (e) { toast.error(apiError(e, 'تعذر الحذف')); }
+  };
+
   const returnLot = async (lot) => {
     const input = window.prompt(`كمية الإرجاع للمودِع (المتاح: ${lot.qty_remaining})`, String(lot.qty_remaining));
     if (input == null) return;
@@ -125,6 +134,12 @@ export default function Consignment({ embedded = false }) {
                         className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded inline-flex items-center gap-1 ml-1">
                         <HiOutlinePencil /> تعديل
                       </button>
+                      {r.on_hand_value === 0 && r.accrued === 0 && r.paid === 0 && (
+                        <button onClick={() => removeConsignor(r)} title="حذف (لا أصناف ولا حركات)"
+                          className="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-2 py-1 rounded inline-flex items-center gap-1 ml-1">
+                          <HiOutlineTrash /> حذف
+                        </button>
+                      )}
                       <button onClick={() => setStatementFor(r.consignor_id)}
                         className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded inline-flex items-center gap-1">
                         <HiOutlineDocumentText /> كشف حساب
@@ -228,7 +243,9 @@ function ConsignorModal({ suppliers, consignor, onClose, onSaved }) {
     default_pricing_model: 'percent', default_commission_percent: '', return_period_days: '', payout_terms: '', odoo_name: '' });
   const set = (k) => (v) => setForm({ ...form, [k]: v });
   const linked = !editing && form.supplier_id;
+  const [saving, setSaving] = useState(false);
   const save = async () => {
+    if (saving) return;
     if (!form.name.trim() && !linked) { toast.error('الاسم مطلوب'); return; }
     if (!linked && form.vat_registered === 'yes' && !/^3\d{13}3$/.test(form.vat_number.trim())) {
       toast.error('الرقم الضريبي: 15 رقماً يبدأ وينتهي بالرقم 3'); return;
@@ -247,12 +264,13 @@ function ConsignorModal({ suppliers, consignor, onClose, onSaved }) {
       vat_number: form.vat_registered === 'yes' ? form.vat_number.trim() : null,
       registration_type: form.registration_type,
     });
+    setSaving(true);
     try {
       if (editing) await consignmentAPI.updateConsignor(consignor.id, body);
       else await consignmentAPI.createConsignor(body);
       toast.success(editing ? 'تم حفظ بيانات المورّد' : 'تمت إضافة المورّد');
       onSaved();
-    } catch (e) { toast.error(apiError(e, 'تعذر الحفظ')); }
+    } catch (e) { toast.error(apiError(e, 'تعذر الحفظ')); setSaving(false); }
   };
   return (
     <Modal title={editing ? `تعديل «${consignor.name}»` : 'مورّد أمانات جديد'} wide onClose={onClose}>
@@ -315,7 +333,7 @@ function ConsignorModal({ suppliers, consignor, onClose, onSaved }) {
         <Field label="مدة الإرجاع (أيام)" value={form.return_period_days} onChange={set('return_period_days')} ltr />
         <Field label="شروط السداد" value={form.payout_terms} onChange={set('payout_terms')} />
       </div>
-      <SaveRow onClose={onClose} onSave={save} />
+      <SaveRow onClose={onClose} onSave={save} label={saving ? 'جارٍ الحفظ…' : undefined} />
     </Modal>
   );
 }
@@ -694,8 +712,12 @@ function ImportModal({ consignors, onClose, onPrint }) {
   const pick = (f) => { if (!f) return; setFile(f); setPv(null); setResult(null); load(f); };
   const remap = (field, col) => load(file, { ...pv.mapping, [field]: col === '' ? null : parseInt(col) });
 
-  const byName = Object.fromEntries(consignors.map((c) => [c.name.trim(), c]));
-  consignors.forEach((c) => { if (c.odoo_name) byName[c.odoo_name.trim()] = c; });   // Odoo spelling remembered
+  // the server matched each file vendor (same name or remembered Odoo name, spacing/hamza-insensitive)
+  const byName = {};
+  (pv?.vendors || []).forEach((v) => {
+    const c = v.consignor_id && consignors.find((x) => x.id === v.consignor_id);
+    if (c) byName[v.name.trim()] = c;
+  });
   const consignorOf = (r) => (vmap[r.vendor] ? consignors.find((c) => c.id === parseInt(vmap[r.vendor])) : null)
     || byName[(r.vendor || '').trim()]
     || (r.vendor && opt.create_missing_vendors ? { name: r.vendor, default_pricing_model: opt.new_vendor_model, _new: true } : null)
@@ -789,6 +811,12 @@ function ImportModal({ consignors, onClose, onPrint }) {
             </div>
           </div>
 
+          {(pv.vendor_from_category || pv.skipped_group_rows > 0) && (
+            <p className="text-xs text-gray-600 bg-gray-50 border rounded-lg p-2">
+              {pv.vendor_from_category && 'لا يوجد عمود للمورّد: أُخذ اسم المورّد من «فئة المنتج» (الجزء بعد «-»). '}
+              {pv.skipped_group_rows > 0 && `تم تجاهل ${pv.skipped_group_rows} صف مجاميع (تصدير مجمّع حسب الفئة).`}
+            </p>
+          )}
           <div className="grid sm:grid-cols-2 gap-3">
             <div className="rounded-xl border p-3 space-y-2 text-sm">
               <p className="font-medium text-gray-700">الأسعار والكميات</p>

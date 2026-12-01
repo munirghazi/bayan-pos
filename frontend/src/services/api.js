@@ -157,6 +157,7 @@ export const consignmentAPI = {
   getConsignors: () => api.get('/consignment/consignors'),
   createConsignor: (data) => api.post('/consignment/consignors', data),
   updateConsignor: (id, data) => api.put(`/consignment/consignors/${id}`, data),
+  deleteConsignor: (id) => api.delete(`/consignment/consignors/${id}`),
   createIntake: (data) => api.post('/consignment/intake', data),
   getStock: (consignorId) => api.get('/consignment/stock' + (consignorId ? `?consignor_id=${consignorId}` : '')),
   getStatement: (id, params) => api.get(`/consignment/consignors/${id}/statement`, { params }),

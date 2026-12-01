@@ -246,3 +246,32 @@ def test_report_shows_supplier_value_of_stock(client):
     _intake(client, h, c["id"], qty=4, unit_price=115, supplier_price=40)
     row = next(r for r in client.get("/api/consignment/report", headers=h).json() if r["consignor_id"] == c["id"])
     assert row["on_hand_value"] == 460.0 and row["on_hand_supplier_value"] == 160.0
+
+
+def test_no_duplicate_consignors_or_suppliers(client):
+    h = login(client)
+    name = "زركشات الفن " + tag()
+    first = client.post("/api/consignment/consignors", headers=h, json={"name": name})
+    assert first.status_code == 200
+    for variant in (name, "  " + name.replace(" ", "  ") + " ", name.replace("ا", "أ", 1)):
+        r = client.post("/api/consignment/consignors", headers=h, json={"name": variant})
+        assert r.status_code == 409 and "يوجد مورّد أمانات" in r.json()["detail"], variant
+    # the supplier file created with it can't be duplicated either
+    r = client.post("/api/suppliers/", headers=h, json={"name": name})
+    assert r.status_code == 409
+    # a second consignor can't take an already-linked supplier
+    other = client.post("/api/consignment/consignors", headers=h,
+                        json={"name": "آخر " + tag(), "supplier_id": first.json()["supplier_id"]})
+    assert other.status_code == 409
+    # renaming into an existing name is refused
+    b = client.post("/api/consignment/consignors", headers=h, json={"name": "ب " + tag()}).json()
+    assert client.put(f"/api/consignment/consignors/{b['id']}", headers=h, json={"name": name}).status_code == 409
+    # an existing supplier with the same name is linked, not duplicated
+    sname = "مورد قائم " + tag()
+    sid = client.post("/api/suppliers/", headers=h, json={"name": sname}).json()["id"]
+    c = client.post("/api/consignment/consignors", headers=h, json={"name": sname}).json()
+    assert c["supplier_id"] == sid
+    # an unused duplicate can be deleted; one with goods can't
+    assert client.delete(f"/api/consignment/consignors/{b['id']}", headers=h).json()["ok"]
+    _, lot = _intake(client, h, c["id"])
+    assert client.delete(f"/api/consignment/consignors/{c['id']}", headers=h).status_code == 409

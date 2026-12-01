@@ -47,7 +47,7 @@ def add_doc(client, h, sid, doc_type, expiry, verify=True):
 def test_compliance_gate(client):
     h = login(client)
     sid = client.post("/api/suppliers/", headers=h,
-                      json={"name": "مورّد الخير", "iban": "SA0000000000000000000000", "vat_registered": True}).json()["id"]
+                      json={"name": "مورّد الخير " + __import__("secrets").token_hex(3), "iban": "SA0000000000000000000000", "vat_registered": True}).json()["id"]
 
     # brand new supplier: not compliant, all three missing
     comp = client.get(f"/api/suppliers/{sid}/compliance", headers=h).json()
@@ -75,7 +75,7 @@ def test_compliance_gate(client):
 
 def test_expiry_breaks_and_editing_resets_verification(client):
     h = login(client)
-    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد ثانٍ", "vat_registered": True}).json()["id"]
+    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد ثانٍ " + __import__("secrets").token_hex(3), "vat_registered": True}).json()["id"]
     add_doc(client, h, sid, "cr", FUTURE)
     add_doc(client, h, sid, "vat", FUTURE)
     add_doc(client, h, sid, "national_address", FUTURE)
@@ -129,7 +129,7 @@ def test_suppliers_tenant_isolation(client):
 
 def test_document_numbers_are_format_checked_and_approval_needs_a_copy(client):
     h = login(client)
-    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد تحقق"}).json()["id"]
+    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد تحقق " + __import__("secrets").token_hex(3)}).json()["id"]
     for dt, bad in (("cr", "123"), ("vat", "123456789012345"), ("national_address", "12345678")):
         r = client.put(f"/api/suppliers/{sid}/document", headers=h, json={"doc_type": dt, "number": bad})
         assert r.status_code == 400, (dt, r.text)

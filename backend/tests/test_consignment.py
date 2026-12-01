@@ -65,7 +65,7 @@ def test_consignment_insufficient_stock(client):
 
 def test_consignor_can_link_supplier(client):
     hh = h(client)
-    sup = client.post("/api/suppliers/", headers=hh, json={"name": "مورّد مربوط"}).json()
+    sup = client.post("/api/suppliers/", headers=hh, json={"name": "مورّد مربوط " + __import__("secrets").token_hex(3)}).json()
     con = client.post("/api/consignment/consignors", headers=hh,
                       json={"name": "مربوط", "supplier_id": sup["id"]}).json()
     assert con["supplier_id"] == sup["id"]

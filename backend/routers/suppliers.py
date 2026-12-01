@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from database import get_db, Supplier, SupplierDocument
 from routers.auth import get_current_user, require_admin, User
 from perms import require_perm
+from names import norm_name
 
 router = APIRouter()
 
@@ -135,6 +136,16 @@ class SupplierUpdate(BaseModel):
     registration_type: str | None = None
 
 
+def _no_duplicate(db, name: str, exclude_id: int | None = None):
+    key = norm_name(name)
+    if not key:
+        raise HTTPException(status_code=400, detail="أدخل اسم المورّد")
+    for s in db.query(Supplier).all():
+        if s.id != exclude_id and norm_name(s.name) == key:
+            raise HTTPException(status_code=409, detail=(
+                f"يوجد مورّد بهذا الاسم: «{s.name}»" + ("" if s.is_active else " (في الأرشيف — استعده بدلاً من ذلك)")))
+
+
 def _check_registration_type(value):
     if value is not None and value not in REGISTRATION_TYPES:
         raise HTTPException(status_code=400, detail="نوع التسجيل غير صحيح")
@@ -186,6 +197,7 @@ def list_suppliers(q: str | None = None, archived: bool = False, db: Session = D
 def create_supplier(req: SupplierCreate, db: Session = Depends(get_db),
                     user: User = Depends(require_perm("suppliers"))):
     _check_registration_type(req.registration_type)
+    _no_duplicate(db, req.name)
     sup = Supplier(name=req.name, iban=req.iban, payment_terms=req.payment_terms,
                    vat_registered=req.vat_registered, registration_type=req.registration_type)
     db.add(sup)
@@ -211,6 +223,8 @@ def update_supplier(supplier_id: int, req: SupplierUpdate, db: Session = Depends
         raise HTTPException(status_code=404, detail="المورّد غير موجود")
     data = req.model_dump(exclude_unset=True)
     _check_registration_type(data.get("registration_type"))
+    if data.get("name"):
+        _no_duplicate(db, data["name"], exclude_id=sup.id)
     for field, value in data.items():
         if value is None and field in ("vat_registered", "registration_type"):
             continue
