@@ -50,6 +50,7 @@ class ConsignorCreate(BaseModel):
     default_commission_percent: float = 0.0
     return_period_days: int | None = None
     payout_terms: str | None = None
+    odoo_name: str | None = None
 
 
 class ConsignorUpdate(BaseModel):
@@ -64,6 +65,7 @@ class ConsignorUpdate(BaseModel):
     return_period_days: int | None = None
     payout_terms: str | None = None
     is_active: bool | None = None
+    odoo_name: str | None = None
 
 
 class IntakeLine(BaseModel):
@@ -146,6 +148,7 @@ def _c_dict(db, c):
             "missing_documents": [d["label"] for d in (comp["documents"] if comp else []) if not d["ok"]],
             "default_pricing_model": c.default_pricing_model or cc.PERCENT,
             "default_commission_percent": c.default_commission_percent,
+            "odoo_name": c.odoo_name,
             "return_period_days": c.return_period_days, "payout_terms": c.payout_terms}
 
 
@@ -201,7 +204,8 @@ def create_consignor(req: ConsignorCreate, db: Session = Depends(get_db),
     c = Consignor(name=name, phone=req.phone, email=req.email, supplier_id=sup.id,
                   default_pricing_model=req.default_pricing_model,
                   default_commission_percent=req.default_commission_percent or 0,
-                  return_period_days=req.return_period_days, payout_terms=req.payout_terms)
+                  return_period_days=req.return_period_days, payout_terms=req.payout_terms,
+                  odoo_name=(req.odoo_name or "").strip()[:200] or None)
     db.add(c); db.commit(); db.refresh(c)
     return _c_dict(db, c)
 
@@ -223,6 +227,8 @@ def update_consignor(cid: int, req: ConsignorUpdate, db: Session = Depends(get_d
             c.supplier_id = sup.id
         _set_vat(db, sup, vat_keys.get("vat_registered"), vat_keys.get("vat_number"),
                  vat_keys.get("registration_type"))
+    if "odoo_name" in data:
+        data["odoo_name"] = (data["odoo_name"] or "").strip()[:200] or None
     for f, v in data.items():
         if v is None and f in ("default_pricing_model", "default_commission_percent", "name"):
             continue

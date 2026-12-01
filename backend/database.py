@@ -774,6 +774,7 @@ class Consignor(Base):
     supplier_id = Column(Integer, ForeignKey("suppliers.id", ondelete="SET NULL"), nullable=True)  # optional link
     default_commission_percent = Column(Float, nullable=False, default=0, server_default=text("0"))
     default_pricing_model = Column(String(8), nullable=False, default="percent", server_default=text("'percent'"))
+    odoo_name = Column(String(200), nullable=True)      # the supplier's name in Odoo (import matching)
     return_period_days = Column(Integer, nullable=True)   # expiry/return window
     payout_terms = Column(Text, nullable=True)
     is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))

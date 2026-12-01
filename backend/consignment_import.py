@@ -147,7 +147,11 @@ def preview(db: Session, data: bytes, filename: str, mapping: dict | None = None
                      "qty": _num(cell(r, "qty")), "category": _text(cell(r, "category"))[:100],
                      "vendor": vendor[:200], "vendor_price": _num(cell(r, "vendor_price"))})
 
-    consignors = {c.name.strip(): c for c in db.query(Consignor).all()}
+    consignors = {}
+    for c in db.query(Consignor).all():
+        consignors[c.name.strip()] = c
+        if c.odoo_name:
+            consignors[c.odoo_name.strip()] = c          # the Odoo spelling wins
     vendors = sorted({r["vendor"] for r in rows if r["vendor"]})
     for r in rows:
         for k in ("price", "cost", "qty", "vendor_price"):
@@ -157,7 +161,8 @@ def preview(db: Session, data: bytes, filename: str, mapping: dict | None = None
         "mapping": {k: int(v) for k, v in cols.items()},
         "fields": [{"key": k, "label": v} for k, v in LABELS.items()],
         "rows": rows,
-        "vendors": [{"name": v, "consignor_id": consignors[v].id if v in consignors else None,
+        "vendors": [{"name": v, "consignor_id": consignors[v.strip()].id if v.strip() in consignors else None,
+                     "consignor_name": consignors[v.strip()].name if v.strip() in consignors else None,
                      "rows": sum(1 for r in rows if r["vendor"] == v)} for v in vendors],
         "rows_without_vendor": sum(1 for r in rows if not r["vendor"]),
     }
@@ -193,11 +198,17 @@ def commit(db: Session, rows: list[dict], opts: dict) -> dict:
         raise HTTPException(status_code=400, detail="لا صفوف للاستيراد")
     if len(rows) > MAX_ROWS:
         raise HTTPException(status_code=400, detail=f"الحد الأقصى {MAX_ROWS} صف")
-    by_name = {c.name.strip(): c for c in db.query(Consignor).all()}
-    by_id = {c.id: c for c in by_name.values()}
+    by_name, by_id = {}, {}
+    for c in db.query(Consignor).all():
+        by_id[c.id] = c
+        by_name[c.name.strip()] = c
+        if c.odoo_name:
+            by_name[c.odoo_name.strip()] = c
     for vname, cid in (opts.get("vendor_map") or {}).items():      # file vendor -> existing consignor
         if cid and int(cid) in by_id:
             by_name[vname.strip()] = by_id[int(cid)]
+            if vname.strip() != by_id[int(cid)].name.strip():
+                by_id[int(cid)].odoo_name = vname.strip()[:200]    # remembered for the next import
     default = (db.query(Consignor).filter(Consignor.id == opts.get("default_consignor_id")).first()
                if opts.get("default_consignor_id") else None)
 
@@ -213,7 +224,7 @@ def commit(db: Session, rows: list[dict], opts: dict) -> dict:
             sup = Supplier(name=v[:200], is_active=True, vat_registered=False, registration_type="cr")
             db.add(sup); db.flush()
             c = Consignor(name=v[:200], supplier_id=sup.id, default_pricing_model=model,
-                          default_commission_percent=commission)
+                          default_commission_percent=commission, odoo_name=v[:200])
             db.add(c); db.flush()
             by_name[v] = c
             created_vendors.append(v)

@@ -223,8 +223,9 @@ function ConsignorModal({ suppliers, consignor, onClose, onSaved }) {
     default_pricing_model: consignor.default_pricing_model || 'percent',
     default_commission_percent: String(consignor.default_commission_percent ?? ''),
     return_period_days: consignor.return_period_days ?? '', payout_terms: consignor.payout_terms || '',
+    odoo_name: consignor.odoo_name || '',
   } : { name: '', phone: '', email: '', supplier_id: '', vat_registered: 'no', vat_number: '', registration_type: 'cr',
-    default_pricing_model: 'percent', default_commission_percent: '', return_period_days: '', payout_terms: '' });
+    default_pricing_model: 'percent', default_commission_percent: '', return_period_days: '', payout_terms: '', odoo_name: '' });
   const set = (k) => (v) => setForm({ ...form, [k]: v });
   const linked = !editing && form.supplier_id;
   const save = async () => {
@@ -238,6 +239,7 @@ function ConsignorModal({ suppliers, consignor, onClose, onSaved }) {
       default_commission_percent: parseFloat(form.default_commission_percent || 0),
       return_period_days: form.return_period_days !== '' ? parseInt(form.return_period_days) : null,
       payout_terms: form.payout_terms || null,
+      odoo_name: (form.odoo_name || '').trim() || null,
     };
     if (linked) body.supplier_id = parseInt(form.supplier_id);
     else Object.assign(body, {
@@ -308,6 +310,7 @@ function ConsignorModal({ suppliers, consignor, onClose, onSaved }) {
           ? <Field label="نسبة المتجر % (للمورّد الباقي من السعر قبل الضريبة)" value={form.default_commission_percent} onChange={set('default_commission_percent')} ltr />
           : <p className="text-xs text-gray-500 mt-2">يُدخل سعر المورّد لكل صنف عند الاستلام (قبل ضريبة المورّد).</p>}
       </div>
+      <Field label="اسم المورّد في أودو (للاستيراد — إن اختلف عن الاسم هنا)" value={form.odoo_name} onChange={set('odoo_name')} />
       <div className="grid grid-cols-2 gap-3">
         <Field label="مدة الإرجاع (أيام)" value={form.return_period_days} onChange={set('return_period_days')} ltr />
         <Field label="شروط السداد" value={form.payout_terms} onChange={set('payout_terms')} />
@@ -692,6 +695,7 @@ function ImportModal({ consignors, onClose, onPrint }) {
   const remap = (field, col) => load(file, { ...pv.mapping, [field]: col === '' ? null : parseInt(col) });
 
   const byName = Object.fromEntries(consignors.map((c) => [c.name.trim(), c]));
+  consignors.forEach((c) => { if (c.odoo_name) byName[c.odoo_name.trim()] = c; });   // Odoo spelling remembered
   const consignorOf = (r) => (vmap[r.vendor] ? consignors.find((c) => c.id === parseInt(vmap[r.vendor])) : null)
     || byName[(r.vendor || '').trim()]
     || (r.vendor && opt.create_missing_vendors ? { name: r.vendor, default_pricing_model: opt.new_vendor_model, _new: true } : null)
@@ -807,7 +811,7 @@ function ImportModal({ consignors, onClose, onPrint }) {
               <div className="max-h-32 overflow-auto text-xs space-y-1">
                 {pv.vendors.map((v) => (
                   <div key={v.name} className="flex items-center justify-between gap-2"><span>{v.name} ({v.rows})</span>
-                    {byName[v.name.trim()] ? <span className="text-emerald-700">موجود</span> : (
+                    {byName[v.name.trim()] ? <span className="text-emerald-700">= {byName[v.name.trim()].name}</span> : (
                       <select value={vmap[v.name] || ''} onChange={(e) => setVmap({ ...vmap, [v.name]: e.target.value })}
                         className="px-1 py-0.5 rounded border border-gray-300 bg-white text-xs max-w-[55%]">
                         <option value="">{opt.create_missing_vendors ? 'جديد' : '— يُتجاوز —'}</option>

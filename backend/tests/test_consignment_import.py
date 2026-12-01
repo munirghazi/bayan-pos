@@ -146,3 +146,14 @@ def test_file_vendor_can_be_mapped_to_an_existing_consignor(client):
         "rows": rows, "vendor_map": {"زركشات": con["id"]}, "create_missing_vendors": True}).json()
     assert out["imported"] == 1 and out["created_vendors"] == []
     assert client.get(f"/api/consignment/stock?consignor_id={con['id']}", headers=h).json()[0]["commission_percent"] == 25
+    # the Odoo spelling is remembered: the next import matches without mapping
+    c = next(x for x in client.get("/api/consignment/consignors", headers=h).json() if x["id"] == con["id"])
+    assert c["odoo_name"] == "زركشات"
+    data2 = _xlsx([["Name", "Sales Price", "Quantity On Hand", "Vendors/Vendor"], [f"وشاح {tag}", 80, 1, "زركشات"]])
+    pv = _preview(client, h, data2).json()
+    assert pv["vendors"][0]["consignor_id"] == con["id"] and pv["vendors"][0]["consignor_name"] == con["name"]
+    out = client.post("/api/consignment/import/commit", headers=h, json={"rows": pv["rows"]}).json()
+    assert out["imported"] == 1
+    # and can be edited on the consignor
+    u = client.put(f"/api/consignment/consignors/{con['id']}", headers=h, json={"odoo_name": "  Zarkashat  "}).json()
+    assert u["odoo_name"] == "Zarkashat"
