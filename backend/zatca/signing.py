@@ -13,7 +13,7 @@ Rules (ZATCA Security Features Implementation Standard; same as Odoo 17 l10n_sa_
 * Certificate digest — base64 of the hex SHA-256 of the certificate's base64 text.
 * SignedProperties digest — base64 of the hex SHA-256 of the SignedProperties
                    element serialized with the indentation ZATCA's validator expects.
-* QR (simplified) — TLV tags 1-9: seller, VAT no., timestamp, total with VAT,
+* QR (simplified) — TLV tags 1-9: seller, VAT no., timestamp, amount due (BT-115),
                    VAT, invoice hash, signature, public key, certificate signature.
 """
 from __future__ import annotations
@@ -139,7 +139,7 @@ def build_qr(xml_root, inv_hash: str, signature_b64: str, cert: x509.Certificate
     seller = val("/inv:Invoice/cac:AccountingSupplierParty/cac:Party/cac:PartyLegalEntity/cbc:RegistrationName")
     vat_no = val("/inv:Invoice/cac:AccountingSupplierParty/cac:Party/cac:PartyTaxScheme/cbc:CompanyID")
     stamp = f"{val('/inv:Invoice/cbc:IssueDate')}T{val('/inv:Invoice/cbc:IssueTime')}"
-    total = val("/inv:Invoice/cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount")
+    total = val("/inv:Invoice/cac:LegalMonetaryTotal/cbc:PayableAmount")   # BT-115 (ZATCA sandbox rule)
     vat = val("/inv:Invoice/cac:TaxTotal/cbc:TaxAmount")
     pub = cert.public_key().public_bytes(serialization.Encoding.DER,
                                          serialization.PublicFormat.SubjectPublicKeyInfo)

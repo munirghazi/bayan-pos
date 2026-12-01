@@ -137,6 +137,14 @@ def test_qr_has_nine_tags(creds):
     assert q[9] == cert.signature
 
 
+def test_qr_total_is_amount_due_when_rounded(creds):
+    # 10.00 incl. VAT -> net 8.70 + VAT 1.31 = 10.01; customer pays 10.00 (rounding -0.01).
+    s = signing.sign(ubl.build(_doc(lines=[ubl.Line("X", Decimal("1"), Decimal("10.00"))]))[0], creds)
+    root = etree.fromstring(s.xml)
+    assert root.xpath("//cac:LegalMonetaryTotal/cbc:PayableRoundingAmount", namespaces=NS)[0].text == "-0.01"
+    assert signing.parse_qr(s.qr)[4].decode() == "10.00"          # BT-115, not 10.01
+
+
 def test_chain_links_documents(creds):
     first = signing.sign(ubl.build(_doc(icv=1))[0], creds)
     second_xml, _ = ubl.build(_doc(icv=2, pih=first.invoice_hash))
