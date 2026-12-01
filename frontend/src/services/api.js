@@ -165,6 +165,13 @@ export const consignmentAPI = {
   lookup: (code) => api.get(`/consignment/lookup?code=${encodeURIComponent(code)}`),
   returnItem: (data) => api.post('/consignment/return', data),
   getAging: () => api.get('/consignment/aging'),
+  importPreview: (file, mapping) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (mapping) fd.append('mapping', JSON.stringify(mapping));
+    return api.post('/consignment/import/preview', fd);
+  },
+  importCommit: (data) => api.post('/consignment/import/commit', data),
 };
 
 export const returnsAPI = {

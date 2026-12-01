@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { consignmentAPI, productsAPI, suppliersAPI, apiError } from '../services/api';
 import { SarIcon } from '../components/SarIcon';
 import toast from 'react-hot-toast';
-import { HiOutlineArchive, HiOutlinePlus, HiOutlineTrash, HiOutlineDocumentText, HiOutlineCash, HiOutlinePrinter, HiOutlineCog, HiOutlinePencil, HiOutlineDocumentDownload } from 'react-icons/hi';
+import { HiOutlineArchive, HiOutlinePlus, HiOutlineTrash, HiOutlineDocumentText, HiOutlineCash, HiOutlinePrinter, HiOutlineCog, HiOutlinePencil, HiOutlineDocumentDownload, HiOutlineUpload } from 'react-icons/hi';
 import { downloadReportPDF, money, neg, ltr } from '../utils/reportPDF';
 import PrintLabelsModal from '../components/PrintLabelsModal';
 import { Button, EmptyState } from '../components/ui';
@@ -24,6 +24,7 @@ export default function Consignment({ embedded = false }) {
   const [suppliers, setSuppliers] = useState([]);
   const [showConsignor, setShowConsignor] = useState(false);
   const [editConsignor, setEditConsignor] = useState(null);
+  const [showImport, setShowImport] = useState(false);
   const [showIntake, setShowIntake] = useState(false);
   const [statementFor, setStatementFor] = useState(null);
   const [printItems, setPrintItems] = useState(null);
@@ -69,6 +70,7 @@ export default function Consignment({ embedded = false }) {
         )}
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" icon={<HiOutlinePlus />} onClick={() => setShowConsignor(true)}>مورّد أمانات جديد</Button>
+          <Button variant="secondary" size="sm" icon={<HiOutlineUpload />} onClick={() => setShowImport(true)}>استيراد من أودو</Button>
           <Button variant="primary" size="sm" icon={<HiOutlineArchive />} onClick={() => setShowIntake(true)}>استلام أمانة</Button>
         </div>
       </div>
@@ -192,6 +194,10 @@ export default function Consignment({ embedded = false }) {
       {showIntake && (
         <IntakeModal consignors={consignors} products={products}
           onClose={() => setShowIntake(false)} onSaved={() => { setShowIntake(false); load(); }}
+          onPrint={(rows) => setPrintItems(rows)} />
+      )}
+      {showImport && (
+        <ImportModal consignors={consignors} onClose={() => { setShowImport(false); load(); }}
           onPrint={(rows) => setPrintItems(rows)} />
       )}
       {statementFor && (
@@ -663,6 +669,205 @@ function StatementModal({ consignorId, onClose, onPaid }) {
 }
 
 
+
+function ImportModal({ consignors, onClose, onPrint }) {
+  const [file, setFile] = useState(null);
+  const [pv, setPv] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const [opt, setOpt] = useState({
+    price_includes_vat: false, qty_source: 'file', fixed_qty: 1, supplier_price_source: 'cost',
+    default_consignor_id: '', create_missing_vendors: true, new_vendor_model: 'percent', new_vendor_commission: '',
+  });
+  const [vmap, setVmap] = useState({});           // file vendor name -> existing consignor id
+  const set = (k) => (v) => setOpt({ ...opt, [k]: v });
+
+  const load = async (f, mapping) => {
+    setBusy(true);
+    try { const { data } = await consignmentAPI.importPreview(f, mapping); setPv(data); }
+    catch (e) { toast.error(apiError(e, 'تعذر قراءة الملف')); }
+    finally { setBusy(false); }
+  };
+  const pick = (f) => { if (!f) return; setFile(f); setPv(null); setResult(null); load(f); };
+  const remap = (field, col) => load(file, { ...pv.mapping, [field]: col === '' ? null : parseInt(col) });
+
+  const byName = Object.fromEntries(consignors.map((c) => [c.name.trim(), c]));
+  const consignorOf = (r) => (vmap[r.vendor] ? consignors.find((c) => c.id === parseInt(vmap[r.vendor])) : null)
+    || byName[(r.vendor || '').trim()]
+    || (r.vendor && opt.create_missing_vendors ? { name: r.vendor, default_pricing_model: opt.new_vendor_model, _new: true } : null)
+    || (opt.default_consignor_id ? consignors.find((c) => c.id === parseInt(opt.default_consignor_id)) : null);
+  const problems = (r) => {
+    const p = [];
+    const c = consignorOf(r);
+    if (!c) p.push('بلا مورّد');
+    if (!(r.price > 0)) p.push('لا سعر');
+    const q = opt.qty_source === 'file' ? r.qty : parseFloat(opt.fixed_qty);
+    if (!(q > 0)) p.push('الكمية صفر');
+    if (c && c.default_pricing_model === 'fixed') {
+      const sp = opt.supplier_price_source === 'vendor_price' ? r.vendor_price : r.cost;
+      if (sp == null || sp < 0) p.push('لا سعر للمورّد');
+    }
+    return p;
+  };
+  const retail = (r) => (r.price || 0) * (opt.price_includes_vat ? 1 : 1.15);
+  const rows = pv?.rows || [];
+  const ok = rows.filter((r) => problems(r).length === 0);
+
+  const doImport = async () => {
+    if (opt.create_missing_vendors && opt.new_vendor_model === 'percent' && opt.new_vendor_commission === '') {
+      toast.error('أدخل نسبة المتجر للموردين الجدد'); return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await consignmentAPI.importCommit({
+        rows, ...opt, fixed_qty: parseFloat(opt.fixed_qty) || 1,
+        vendor_map: Object.fromEntries(Object.entries(vmap).filter(([, v]) => v).map(([k, v]) => [k, parseInt(v)])),
+        default_consignor_id: opt.default_consignor_id ? parseInt(opt.default_consignor_id) : null,
+        new_vendor_commission: parseFloat(opt.new_vendor_commission || 0), skip_invalid: true,
+      });
+      setResult(data);
+      toast.success(`تم استيراد ${data.imported} صنف`);
+    } catch (e) { toast.error(apiError(e, 'تعذر الاستيراد')); }
+    finally { setBusy(false); }
+  };
+
+  if (result) {
+    return (
+      <Modal title="نتيجة الاستيراد" xwide onClose={onClose}>
+        <div className="grid grid-cols-3 gap-2 text-center mb-4">
+          <div className="rounded-lg bg-emerald-50 p-3"><p className="text-xs text-gray-500">مستورد</p><p className="font-bold text-emerald-700 text-xl">{result.imported}</p></div>
+          <div className="rounded-lg bg-amber-50 p-3"><p className="text-xs text-gray-500">متجاوز</p><p className="font-bold text-amber-700 text-xl">{result.skipped.length}</p></div>
+          <div className="rounded-lg bg-gray-50 p-3"><p className="text-xs text-gray-500">موردون جدد</p><p className="font-bold text-gray-700 text-xl">{result.created_vendors.length}</p></div>
+        </div>
+        {result.created_vendors.length > 0 && (
+          <p className="text-sm text-gray-600 mb-2">أُنشئ: {result.created_vendors.join('، ')} — أكمل حالتهم الضريبية ومستنداتهم من «تعديل» وشاشة «الموردون».</p>
+        )}
+        {result.skipped.length > 0 && (
+          <div className="max-h-40 overflow-auto border rounded-lg text-xs mb-3">
+            {result.skipped.map((s) => (
+              <div key={s.line} className="flex justify-between px-3 py-1.5 border-b last:border-0">
+                <span>السطر {s.line}: {s.name}</span><span className="text-amber-700">{s.problems.join('، ')}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex gap-2">
+          <button onClick={() => onPrint(result.items.map((i) => ({ name: i.name, barcode: i.barcode, price: i.price, qty: Math.max(1, Math.round(i.qty)) })))}
+            className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 py-2 rounded-lg text-sm flex items-center justify-center gap-1"><HiOutlinePrinter /> طباعة ملصقات المستورد</button>
+          <button onClick={onClose} className="flex-1 bg-bayan-green hover:bg-bayan-dark text-white py-2 rounded-lg text-sm">تم</button>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal title="استيراد أصناف الأمانات من أودو" xwide onClose={onClose}>
+      <div className="rounded-xl bg-blue-50 border border-blue-100 p-3 text-sm text-blue-900 space-y-1 mb-3">
+        <p className="font-medium">التصدير من أودو 17</p>
+        <p>المخزون ← المنتجات ← عرض القائمة ← حدد المنتجات ← إجراء ← تصدير، واختر الحقول: الاسم، المرجع الداخلي، الباركود، سعر البيع، التكلفة، الكمية في اليد، البائعون/البائع، البائعون/السعر — ثم صدّر بصيغة XLSX.</p>
+      </div>
+      <input type="file" accept=".xlsx,.csv" onChange={(e) => pick(e.target.files[0])} className="text-sm" />
+      {busy && <p className="text-sm text-gray-500 mt-2">جارٍ القراءة…</p>}
+      {pv && (
+        <div className="space-y-4 mt-4">
+          <div>
+            <p className="text-sm font-medium text-gray-700 mb-1">الأعمدة (اكتُشفت تلقائياً — صحّح عند الحاجة)</p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {pv.fields.map((f) => (
+                <label key={f.key} className="text-xs text-gray-500">{f.label}
+                  <select value={pv.mapping[f.key] ?? ''} onChange={(e) => remap(f.key, e.target.value)}
+                    className="mt-1 w-full px-2 py-1.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-800">
+                    <option value="">— لا يوجد —</option>
+                    {pv.headers.map((h, i) => <option key={i} value={i}>{h || `عمود ${i + 1}`}</option>)}
+                  </select>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div className="rounded-xl border p-3 space-y-2 text-sm">
+              <p className="font-medium text-gray-700">الأسعار والكميات</p>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={opt.price_includes_vat} onChange={(e) => set('price_includes_vat')(e.target.checked)} />
+                سعر البيع في الملف شامل الضريبة <span className="text-xs text-gray-400">(في أودو عادة غير شامل — يُضاف 15%)</span></label>
+              <label className="flex items-center gap-2">الكمية:
+                <select value={opt.qty_source} onChange={(e) => set('qty_source')(e.target.value)} className="px-2 py-1 rounded border border-gray-300 bg-white">
+                  <option value="file">من الملف (الكمية في اليد)</option><option value="fixed">كمية ثابتة لكل صنف</option>
+                </select>
+                {opt.qty_source === 'fixed' && <input type="number" value={opt.fixed_qty} onChange={(e) => set('fixed_qty')(e.target.value)} className="w-16 px-2 py-1 rounded border border-gray-300" />}
+              </label>
+              <label className="flex items-center gap-2">سعر المورّد (للسعر الثابت):
+                <select value={opt.supplier_price_source} onChange={(e) => set('supplier_price_source')(e.target.value)} className="px-2 py-1 rounded border border-gray-300 bg-white">
+                  <option value="cost">التكلفة</option><option value="vendor_price">البائعون/السعر</option>
+                </select>
+              </label>
+            </div>
+            <div className="rounded-xl border p-3 space-y-2 text-sm">
+              <p className="font-medium text-gray-700">الموردون في الملف ({pv.vendors.length})</p>
+              <div className="max-h-32 overflow-auto text-xs space-y-1">
+                {pv.vendors.map((v) => (
+                  <div key={v.name} className="flex items-center justify-between gap-2"><span>{v.name} ({v.rows})</span>
+                    {byName[v.name.trim()] ? <span className="text-emerald-700">موجود</span> : (
+                      <select value={vmap[v.name] || ''} onChange={(e) => setVmap({ ...vmap, [v.name]: e.target.value })}
+                        className="px-1 py-0.5 rounded border border-gray-300 bg-white text-xs max-w-[55%]">
+                        <option value="">{opt.create_missing_vendors ? 'جديد' : '— يُتجاوز —'}</option>
+                        {consignors.map((c) => <option key={c.id} value={c.id}>= {c.name}</option>)}
+                      </select>
+                    )}</div>
+                ))}
+              </div>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={opt.create_missing_vendors} onChange={(e) => set('create_missing_vendors')(e.target.checked)} />أنشئ الموردين الجدد</label>
+              {opt.create_missing_vendors && (
+                <div className="flex items-center gap-2 text-xs">
+                  <select value={opt.new_vendor_model} onChange={(e) => set('new_vendor_model')(e.target.value)} className="px-2 py-1 rounded border border-gray-300 bg-white">
+                    <option value="percent">{MODEL_LABEL.percent}</option><option value="fixed">{MODEL_LABEL.fixed}</option>
+                  </select>
+                  {opt.new_vendor_model === 'percent' && <input type="number" placeholder="نسبة المتجر %" value={opt.new_vendor_commission} onChange={(e) => set('new_vendor_commission')(e.target.value)} className="w-28 px-2 py-1 rounded border border-gray-300" />}
+                </div>
+              )}
+              {pv.rows_without_vendor > 0 && (
+                <label className="block text-xs text-gray-500">أصناف بلا مورّد ({pv.rows_without_vendor}) تُسند إلى:
+                  <select value={opt.default_consignor_id} onChange={(e) => set('default_consignor_id')(e.target.value)} className="mt-1 w-full px-2 py-1 rounded border border-gray-300 bg-white text-sm">
+                    <option value="">— تُتجاوز —</option>
+                    {consignors.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
+          </div>
+
+          <div className="max-h-64 overflow-auto border rounded-lg">
+            <table className="w-full text-xs">
+              <thead className="bg-gray-50 text-gray-500 sticky top-0"><tr>
+                <th className="text-right px-2 py-1.5">السطر</th><th className="text-right">الصنف</th><th className="text-right">الباركود</th>
+                <th>الكمية</th><th>سعر البيع (شامل)</th><th className="text-right">المورّد</th><th className="text-right px-2">الحالة</th>
+              </tr></thead>
+              <tbody>
+                {rows.slice(0, 300).map((r) => {
+                  const p = problems(r);
+                  const c = consignorOf(r);
+                  return (
+                    <tr key={r.line} className={`border-t ${p.length ? 'bg-amber-50/60' : ''}`}>
+                      <td className="px-2 py-1">{r.line}</td><td>{r.name}</td><td className="font-mono" dir="ltr">{r.barcode || 'تلقائي'}</td>
+                      <td className="text-center">{opt.qty_source === 'file' ? r.qty : opt.fixed_qty}</td>
+                      <td className="text-center">{r.price ? retail(r).toFixed(2) : '—'}</td>
+                      <td>{c ? `${c.name}${c._new ? ' (جديد)' : ''}` : '—'}</td>
+                      <td className={`px-2 ${p.length ? 'text-amber-700' : 'text-emerald-700'}`}>{p.length ? p.join('، ') : 'جاهز'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-gray-600">جاهز: <b>{ok.length}</b> من {rows.length} — الباقي يُتجاوز.</p>
+            <Button onClick={doImport} loading={busy} disabled={!ok.length}>استيراد {ok.length} صنف</Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
 
 // ---- small shared UI ----
 function Modal({ title, children, onClose, wide, xwide }) {

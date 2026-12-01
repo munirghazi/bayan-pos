@@ -12,7 +12,7 @@ Release 2j:
 import re
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -526,4 +526,50 @@ def report(db: Session = Depends(get_db), user: User = Depends(get_current_user)
                     "on_hand_value": round(on_hand, 2), "on_hand_supplier_value": round(cost, 2),
                     "accrued": round(float(sums["due"]), 2), "paid": round(float(sums["paid"]), 2),
                     "balance": round(float(sums["due"]) - float(sums["paid"]), 2)})
+    return out
+
+
+# ---------- import from Odoo (release 2m) ----------
+class ImportCommit(BaseModel):
+    rows: list[dict]
+    price_includes_vat: bool = False
+    qty_source: str = "file"
+    fixed_qty: float = 1
+    supplier_price_source: str = "cost"
+    default_consignor_id: int | None = None
+    vendor_map: dict[str, int | None] = {}
+    create_missing_vendors: bool = False
+    new_vendor_model: str = cc.PERCENT
+    new_vendor_commission: float = 0
+    skip_invalid: bool = True
+
+
+@router.post("/import/preview")
+async def import_preview(file: UploadFile = File(...), mapping: str | None = Form(None),
+                         db: Session = Depends(get_db), user: User = Depends(require_perm("consignment"))):
+    import json
+    import consignment_import as ci_
+    data = await file.read(10 * 1024 * 1024 + 1)
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="حجم الملف أكبر من 10 ميجابايت")
+    if not (data[:4] == b"PK\x03\x04" or (file.filename or "").lower().endswith((".csv", ".txt"))):
+        raise HTTPException(status_code=400, detail="الصيغ المدعومة: Excel (XLSX) أو CSV")
+    m = None
+    if mapping:
+        try:
+            m = {k: (int(v) if v is not None and v != "" else None) for k, v in json.loads(mapping).items()}
+        except (ValueError, AttributeError):
+            raise HTTPException(status_code=400, detail="ربط الأعمدة غير صحيح")
+    return ci_.preview(db, data, file.filename or "", m)
+
+
+@router.post("/import/commit")
+def import_commit(req: ImportCommit, db: Session = Depends(get_db),
+                  user: User = Depends(require_perm("consignment"))):
+    import consignment_import as ci_
+    from tenant_audit import tenant_audit
+    out = ci_.commit(db, req.rows, req.model_dump(exclude={"rows"}))
+    tenant_audit(db, user, "consignment.import",
+                 detail=f"imported {out['imported']}, skipped {len(out['skipped'])}, "
+                        f"new vendors {len(out['created_vendors'])}")
     return out
