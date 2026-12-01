@@ -23,7 +23,15 @@ QR decodes to the 9 tags. Algorithms mirror Odoo 17 `l10n_sa_edi`.
 sandbox. ZATCA's own validator is the final judge, and it also decides which
 signing mode (`hex` = Odoo's, `raw` = SDK samples') it accepts.
 
-## Milestone 2 — onboarding each register (≈ 1 week)
+## Milestone 2 — onboarding each register — DONE (release 2i)
+
+Implemented in `zatca_onboarding.py`, `routers/zatca.py` (`/api/zatca/*`, admin only),
+migration `0033_zatca_egs`, screen `FatooraLink.jsx` (Settings → «الربط مع منصة فاتورة»).
+Renewal / simulation→production work on `pending_key_enc` so an active unit keeps
+working until its new production CSID is issued. A failed compliance check can be
+re-run without a new OTP (the compliance CSID is kept). Tests: `test_zatca_onboarding.py`.
+
+Original plan:
 
 * Table `zatca_egs` (one row per register): environment (simulation / production),
   status, private key and CSIDs **encrypted** (Fernet from SECRET_KEY, as for

@@ -254,6 +254,13 @@ export const goodsReceiptsAPI = {
   get: (id) => api.get(`/goods-receipts/${id}`),
 };
 
+// ===================== ZATCA Phase 2 (Fatoora) =====================
+export const zatcaAPI = {
+  status: () => api.get('/zatca/status'),
+  onboard: (registerId, data) => api.post(`/zatca/registers/${registerId}/onboard`, data),
+  reset: (registerId) => api.post(`/zatca/registers/${registerId}/reset`),
+};
+
 export function apiError(err, fallback = 'حدث خطأ') {
   if (err && err.response) {
     const d = err.response.data && err.response.data.detail;

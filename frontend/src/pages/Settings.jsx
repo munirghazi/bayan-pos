@@ -1,5 +1,6 @@
 import UserForm, { PermissionsTable } from '../components/UserForm';
 import OrgProfile from '../components/OrgProfile';
+import FatooraLink from '../components/FatooraLink';
 import { useState, useEffect, useRef } from 'react';
 import { authAPI, settingsAPI, locationsAPI, apiError } from '../services/api';
 import { getZATCASettings, saveZATCASettings, syncZATCAFromTenant } from '../utils/zatca';
@@ -318,7 +319,22 @@ export default function Settings() {
           <HiOutlineUsers />
           المستخدمين
         </button>
+        {currentUser.role === 'admin' && (
+          <button
+            onClick={() => setActiveSection('fatoora')}
+            className={`flex items-center gap-2 px-6 py-2 rounded-lg font-medium transition-all ${
+              activeSection === 'fatoora'
+                ? 'bg-bayan-green text-white shadow'
+                : 'text-gray-600 hover:text-gray-800'
+            }`}
+          >
+            <HiOutlineShieldCheck />
+            الربط مع منصة فاتورة
+          </button>
+        )}
       </div>
+
+      {activeSection === 'fatoora' && <FatooraLink />}
 
       {/* ===== Company Profile & ZATCA Section ===== */}
       {activeSection === 'profile' && <OrgProfile />}
