@@ -39,7 +39,7 @@ _LOCAL_DATE = ("((cl.created_at AT TIME ZONE current_setting('TimeZone')) "
 
 # ---------- schemas ----------
 class ConsignorCreate(BaseModel):
-    name: str
+    name: str | None = None                  # defaults to the linked supplier's name
     phone: str | None = None
     email: str | None = None
     supplier_id: int | None = None           # link an existing supplier, or …
@@ -177,7 +177,10 @@ def list_consignors(db: Session = Depends(get_db), user: User = Depends(get_curr
 @router.post("/consignors")
 def create_consignor(req: ConsignorCreate, db: Session = Depends(get_db),
                      user: User = Depends(require_perm("consignment"))):
-    name = req.name.strip()
+    name = (req.name or "").strip()
+    if not name and req.supplier_id is not None:
+        linked = db.query(Supplier).filter(Supplier.id == req.supplier_id).first()
+        name = linked.name if linked else ""
     if not name:
         raise HTTPException(status_code=400, detail="الاسم مطلوب")
     _check_model(req.default_pricing_model)

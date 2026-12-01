@@ -88,6 +88,14 @@ def test_purchase_order_vat_depends_on_supplier(client):
 
 # ---------------------------------------------------------------- consignors
 
+def test_linked_supplier_gives_its_name(client):
+    h = login(client)
+    sid = client.post("/api/suppliers/", headers=h, json={"name": "زركشات " + tag(), "vat_registered": True}).json()
+    c = client.post("/api/consignment/consignors", headers=h, json={"supplier_id": sid["id"]}).json()
+    assert c["name"] == sid["name"] and c["supplier_id"] == sid["id"] and c["vat_registered"] is True
+    assert client.post("/api/consignment/consignors", headers=h, json={}).status_code == 400
+
+
 def test_consignor_creates_its_supplier_with_vat(client):
     h = login(client)
     c = _consignor(client, h, vat_registered=True, vat_number="310000000000003", registration_type="cr")

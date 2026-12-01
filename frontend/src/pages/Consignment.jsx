@@ -222,12 +222,12 @@ function ConsignorModal({ suppliers, consignor, onClose, onSaved }) {
   const set = (k) => (v) => setForm({ ...form, [k]: v });
   const linked = !editing && form.supplier_id;
   const save = async () => {
-    if (!form.name.trim()) { toast.error('الاسم مطلوب'); return; }
+    if (!form.name.trim() && !linked) { toast.error('الاسم مطلوب'); return; }
     if (!linked && form.vat_registered === 'yes' && !/^3\d{13}3$/.test(form.vat_number.trim())) {
       toast.error('الرقم الضريبي: 15 رقماً يبدأ وينتهي بالرقم 3'); return;
     }
     const body = {
-      name: form.name.trim(), phone: form.phone || null, email: form.email || null,
+      name: form.name.trim() || null, phone: form.phone || null, email: form.email || null,
       default_pricing_model: form.default_pricing_model,
       default_commission_percent: parseFloat(form.default_commission_percent || 0),
       return_period_days: form.return_period_days !== '' ? parseInt(form.return_period_days) : null,
@@ -256,7 +256,11 @@ function ConsignorModal({ suppliers, consignor, onClose, onSaved }) {
       {!editing && (
         <div className="mt-3">
           <label className="text-sm text-gray-600">مورّد مسجّل مسبقاً في «الموردون» (اختياري)</label>
-          <Select value={form.supplier_id} onChange={set('supplier_id')}>
+          <Select value={form.supplier_id} onChange={(v) => {
+            const sup = suppliers.find((x) => String(x.id) === String(v));
+            // the consignment supplier takes the linked supplier's name unless one was typed
+            setForm({ ...form, supplier_id: v, name: sup && (!form.name.trim() || form.name === form._autoName) ? sup.name : form.name, _autoName: sup ? sup.name : '' });
+          }}>
             <option value="">— لا، أنشئ ملف مورّد جديد بنفس الاسم —</option>
             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}{s.vat_registered ? ' — مسجل ضريبياً' : ''}</option>)}
           </Select>
