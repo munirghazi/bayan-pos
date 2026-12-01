@@ -18,13 +18,37 @@ router = APIRouter()
 UPLOADS_DIR = "uploads"
 DOC_EXTS = {".pdf", ".jpg", ".jpeg", ".png", ".webp"}
 
-# The three documents a vendor must hold to be issued a purchase order.
-REQUIRED_DOCS = ["cr", "vat", "national_address"]
+# Documents a vendor may hold. Which are REQUIRED depends on the vendor (release 2j):
+#   registration: CR (company / establishment), freelance certificate, or none (individual)
+#   VAT certificate: only when the vendor is VAT-registered
+#   national address: always
+ALL_DOCS = ["cr", "freelance", "vat", "national_address"]
+REQUIRED_DOCS = ALL_DOCS          # kept for imports; use required_docs(supplier)
 DOC_LABELS = {
     "cr": "السجل التجاري",
+    "freelance": "وثيقة العمل الحر",
     "vat": "الشهادة الضريبية",
     "national_address": "العنوان الوطني",
 }
+REGISTRATION_TYPES = {"cr": "سجل تجاري", "freelance": "وثيقة عمل حر", "individual": "فرد / أسرة منتجة (بدون سجل)"}
+
+
+def required_docs(supplier: Supplier) -> list[str]:
+    docs = []
+    reg = getattr(supplier, "registration_type", None) or "cr"
+    if reg in ("cr", "freelance"):
+        docs.append(reg)
+    if getattr(supplier, "vat_registered", False):
+        docs.append("vat")
+    docs.append("national_address")
+    return docs
+
+
+def supplier_vat_number(supplier: Supplier) -> str | None:
+    for d in supplier.documents:
+        if d.doc_type == "vat" and d.number:
+            return d.number
+    return None
 EXPIRING_SOON_DAYS = 30
 
 
@@ -57,7 +81,7 @@ def supplier_compliance(supplier: Supplier) -> dict:
     docs = {d.doc_type: d for d in supplier.documents}
     lines, missing, expiring = [], [], []
     all_ok = True
-    for t in REQUIRED_DOCS:
+    for t in required_docs(supplier):
         d = docs.get(t)
         if not d:
             all_ok = False
@@ -98,6 +122,8 @@ class SupplierCreate(BaseModel):
     name: str
     iban: str | None = None
     payment_terms: str | None = None
+    vat_registered: bool = False
+    registration_type: str = "cr"
 
 
 class SupplierUpdate(BaseModel):
@@ -105,6 +131,13 @@ class SupplierUpdate(BaseModel):
     iban: str | None = None
     payment_terms: str | None = None
     is_active: bool | None = None
+    vat_registered: bool | None = None
+    registration_type: str | None = None
+
+
+def _check_registration_type(value):
+    if value is not None and value not in REGISTRATION_TYPES:
+        raise HTTPException(status_code=400, detail="نوع التسجيل غير صحيح")
 
 
 class DocumentUpsert(BaseModel):
@@ -114,11 +147,18 @@ class DocumentUpsert(BaseModel):
     expiry_date: date | None = None
 
 
+def _vat_fields(sup: Supplier) -> dict:
+    reg = sup.registration_type or "cr"
+    return {"vat_registered": bool(sup.vat_registered), "vat_number": supplier_vat_number(sup),
+            "registration_type": reg, "registration_type_label": REGISTRATION_TYPES.get(reg, reg)}
+
+
 def _supplier_summary(sup: Supplier) -> dict:
     return {
         "id": sup.id, "name": sup.name, "iban": sup.iban,
         "payment_terms": sup.payment_terms, "is_active": sup.is_active,
         "is_compliant": supplier_compliance(sup)["is_compliant"],
+        **_vat_fields(sup),
     }
 
 
@@ -127,6 +167,7 @@ def _supplier_detail(sup: Supplier) -> dict:
         "id": sup.id, "name": sup.name, "iban": sup.iban,
         "payment_terms": sup.payment_terms, "is_active": sup.is_active,
         "compliance": supplier_compliance(sup),
+        **_vat_fields(sup),
     }
 
 
@@ -144,7 +185,9 @@ def list_suppliers(q: str | None = None, archived: bool = False, db: Session = D
 @router.post("/")
 def create_supplier(req: SupplierCreate, db: Session = Depends(get_db),
                     user: User = Depends(require_perm("suppliers"))):
-    sup = Supplier(name=req.name, iban=req.iban, payment_terms=req.payment_terms)
+    _check_registration_type(req.registration_type)
+    sup = Supplier(name=req.name, iban=req.iban, payment_terms=req.payment_terms,
+                   vat_registered=req.vat_registered, registration_type=req.registration_type)
     db.add(sup)
     db.commit()
     db.refresh(sup)
@@ -166,7 +209,11 @@ def update_supplier(supplier_id: int, req: SupplierUpdate, db: Session = Depends
     sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
     if not sup:
         raise HTTPException(status_code=404, detail="المورّد غير موجود")
-    for field, value in req.model_dump(exclude_unset=True).items():
+    data = req.model_dump(exclude_unset=True)
+    _check_registration_type(data.get("registration_type"))
+    for field, value in data.items():
+        if value is None and field in ("vat_registered", "registration_type"):
+            continue
         setattr(sup, field, value)
     db.commit()
     db.refresh(sup)
@@ -275,7 +322,7 @@ def _check_doc_number(doc_type: str, number: str | None) -> str | None:
 
 
 def _upsert_doc(db, sup, doc_type) -> SupplierDocument:
-    if doc_type not in REQUIRED_DOCS:
+    if doc_type not in ALL_DOCS:
         raise HTTPException(status_code=400, detail="نوع المستند غير صحيح")
     doc = (db.query(SupplierDocument)
            .filter(SupplierDocument.supplier_id == sup.id,

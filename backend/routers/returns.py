@@ -3,7 +3,9 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from database import get_db, Sale, SaleItem, Product, Return, ReturnItem
+from database import (get_db, Sale, SaleItem, Product, Return, ReturnItem, ConsignmentItem,
+                      ConsignmentLedger)
+import consignment_calc as cc
 from routers.auth import get_current_user, require_admin, User
 from perms import require_perm
 from tenant_audit import tenant_audit
@@ -40,6 +42,33 @@ def _returned_map(db: Session, sale_id: int) -> dict[int, int]:
         .all()
     )
     return {pid: float(q) for pid, q in rows}
+
+
+def _reverse_consignment(db: Session, sale: Sale, ret: Return, ln: dict) -> None:
+    """Customer returned a consigned item: back onto its lot, and the supplier's due for
+    it is reversed (pro rata to what was accrued at sale time)."""
+    ci = db.query(ConsignmentItem).filter(ConsignmentItem.id == ln["consignment_item_id"]).first()
+    if ci is None:
+        return
+    ci.qty_remaining = round(float(ci.qty_remaining or 0) + float(ln["quantity"]), 3)
+    if ci.status == "returned":
+        ci.status = "active"
+    acc = (db.query(ConsignmentLedger)
+           .filter(ConsignmentLedger.sale_id == sale.id, ConsignmentLedger.entry_type == "accrual",
+                   ConsignmentLedger.consignment_item_id == ci.id).first())
+    if acc is None or acc.qty is None:        # sold before release 2j: no breakdown to reverse
+        return
+    prev = db.query(ConsignmentLedger).filter(ConsignmentLedger.accrual_id == acc.id).all()
+    already = {k: -sum(float(getattr(p, k) or 0) for p in prev)
+               for k in ("qty", "retail_gross", "retail_net", "supplier_net", "supplier_vat")}
+    rev = cc.reversal({k: getattr(acc, k) for k in already}, already, ln["quantity"])
+    db.add(ConsignmentLedger(
+        consignor_id=ci.consignor_id, entry_type="reversal", sale_id=sale.id, return_id=ret.id,
+        consignment_item_id=ci.id, accrual_id=acc.id, amount=float(rev["amount"]),
+        qty=float(rev["qty"]), retail_gross=float(rev["retail_gross"]),
+        retail_net=float(rev["retail_net"]), supplier_net=float(rev["supplier_net"]),
+        supplier_vat=float(rev["supplier_vat"]), vat_registered=acc.vat_registered,
+        note=f"مرتجع عميل {float(ln['quantity']):g} × {ln['name']} — {ret.credit_note_number}"))
 
 
 def _format_return(r: Return) -> dict:
@@ -185,12 +214,15 @@ def create_return(req: ReturnCreate, db: Session = Depends(get_db),
             raise HTTPException(status_code=400,
                                 detail=f"الكمية المرتجعة من '{name}' تتجاوز المتبقي ({remaining})")
         product = db.query(Product).filter(Product.id == it.product_id).first()
-        # Reverse the sale's stock math in BASE units (convert from the sold unit).
-        base_qty = it.quantity if product.is_kit else to_base_qty(db, product, it.quantity, si.uom_id)
-        explode_to_leaves(db, product, base_qty, leaf_restock)
+        if not si.consignment_item_id:
+            # Reverse the sale's stock math in BASE units (convert from the sold unit).
+            # A consigned lot goes back to the LOT (below), never into the shop's own stock.
+            base_qty = it.quantity if product.is_kit else to_base_qty(db, product, it.quantity, si.uom_id)
+            explode_to_leaves(db, product, base_qty, leaf_restock)
         validated.append({"product_id": it.product_id, "quantity": it.quantity,
                           "price": si.price, "vat_rate": inv.d(si.vat_rate or 0),
-                          "name": si.product_name or (product.name if product else None)})
+                          "name": si.product_name or (product.name if product else None),
+                          "consignment_item_id": si.consignment_item_id})
 
     # ---- issue the credit note: in the ORIGINAL invoice's branch, at the ORIGINAL VAT rates
     lines, total, vat = [], inv.d(0), inv.d(0)
@@ -234,7 +266,10 @@ def create_return(req: ReturnCreate, db: Session = Depends(get_db),
     for ln in lines:
         db.add(ReturnItem(return_id=ret.id, product_id=ln["product_id"], product_name=ln["name"],
                           quantity=ln["quantity"], price=ln["price"], vat_rate=ln["vat_rate"],
-                          line_total=ln["line_total"], line_vat=ln["line_vat"]))
+                          line_total=ln["line_total"], line_vat=ln["line_vat"],
+                          consignment_item_id=ln.get("consignment_item_id")))
+        if ln.get("consignment_item_id"):
+            _reverse_consignment(db, sale, ret, ln)
     inv.commit_allocation(db, alloc, doc_hash)
 
     for leaf_id, qty in leaf_restock.items():

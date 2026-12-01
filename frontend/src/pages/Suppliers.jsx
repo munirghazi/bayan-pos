@@ -10,6 +10,7 @@ import {
 
 const DOC_HINT = {
   cr: { ph: '1010123456', rule: 'الرقم: 10 أرقام' },
+  freelance: { ph: 'FL-123456789', rule: 'رقم وثيقة العمل الحر كما في الوثيقة' },
   vat: { ph: '300000000000003', rule: 'الرقم: 15 رقماً يبدأ وينتهي بـ 3' },
   national_address: { ph: 'RRRD2929', rule: 'العنوان المختصر: 4 حروف ثم 4 أرقام' },
 };
@@ -22,7 +23,7 @@ const DOC_TYPES = [
 
 export default function Suppliers() {
   const [suppliers, setSuppliers] = useState([]);
-  const [newSupplier, setNewSupplier] = useState({ name: '', iban: '', payment_terms: '' });
+  const [newSupplier, setNewSupplier] = useState({ name: '', iban: '', payment_terms: '', vat_registered: 'no', registration_type: 'cr' });
   const [selected, setSelected] = useState(null); // detail w/ compliance
   const [docForms, setDocForms] = useState({});   // doc_type -> { number, expiry_date }
   const [savedAt, setSavedAt] = useState({});     // doc_type -> 'تم حفظ …' (clear confirmation)
@@ -71,14 +72,25 @@ export default function Suppliers() {
         name: newSupplier.name.trim(),
         iban: newSupplier.iban.trim() || null,
         payment_terms: newSupplier.payment_terms.trim() || null,
+        vat_registered: newSupplier.vat_registered === 'yes',
+        registration_type: newSupplier.registration_type,
       });
       toast.success(`تمت إضافة المورّد «${newSupplier.name.trim()}» — أكمل مستنداته في اللوحة المجاورة`);
-      setNewSupplier({ name: '', iban: '', payment_terms: '' });
+      setNewSupplier({ name: '', iban: '', payment_terms: '', vat_registered: 'no', registration_type: 'cr' });
       await load();
       refreshSelected(res.data);
     } catch (err) {
       toast.error(apiError(err, 'خطأ في الإضافة'));
     } finally { submittingRef.current = false; }
+  };
+
+  const updateStatus = async (patch) => {
+    try {
+      const { data } = await suppliersAPI.update(selected.id, patch);
+      refreshSelected(data);
+      await load();
+      toast.success('تم تحديث بيانات المورّد');
+    } catch (err) { toast.error(apiError(err, 'تعذر التحديث')); }
   };
 
   const deactivate = (id) => setArchiving(suppliers.find((x) => x.id === id) || null);
@@ -134,17 +146,28 @@ export default function Suppliers() {
         <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
           <HiOutlineTruck className="text-bayan-green" /> الموردون
         </h1>
-        <p className="text-gray-500 mt-1">يُعتمد المورّد بعد إدخال مستنداته الثلاثة (السجل التجاري، الشهادة الضريبية، العنوان الوطني) ورفع صورها ومطابقتها. أوامر الشراء للموردين المعتمدين فقط.</p>
+        <p className="text-gray-500 mt-1">يُعتمد المورّد بعد إدخال مستنداته المطلوبة ورفع صورها ومطابقتها: وثيقة التسجيل (سجل تجاري أو عمل حر، ولا شيء للفرد)، والشهادة الضريبية إن كان مسجلاً في الضريبة، والعنوان الوطني. أوامر الشراء للموردين المعتمدين فقط.</p>
       </div>
 
       {/* Add supplier */}
-      {editable && <div className="bg-white rounded-xl border shadow-sm p-4 grid grid-cols-1 md:grid-cols-4 gap-3">
+      {editable && <div className="bg-white rounded-xl border shadow-sm p-4 grid grid-cols-1 md:grid-cols-3 gap-3">
         <input value={newSupplier.name} onChange={(e) => setNewSupplier({ ...newSupplier, name: e.target.value })}
           placeholder="اسم المورّد" className="px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-bayan-green outline-none text-right" />
         <input value={newSupplier.iban} onChange={(e) => setNewSupplier({ ...newSupplier, iban: e.target.value })}
           placeholder="الآيبان (اختياري)" dir="ltr" className="px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-bayan-green outline-none" />
         <input value={newSupplier.payment_terms} onChange={(e) => setNewSupplier({ ...newSupplier, payment_terms: e.target.value })}
           placeholder="شروط الدفع (اختياري)" className="px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-bayan-green outline-none text-right" />
+        <select value={newSupplier.vat_registered} onChange={(e) => setNewSupplier({ ...newSupplier, vat_registered: e.target.value })}
+          className="px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-bayan-green outline-none bg-white">
+          <option value="no">غير مسجل في ضريبة القيمة المضافة</option>
+          <option value="yes">مسجل في ضريبة القيمة المضافة</option>
+        </select>
+        <select value={newSupplier.registration_type} onChange={(e) => setNewSupplier({ ...newSupplier, registration_type: e.target.value })}
+          className="px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-bayan-green outline-none bg-white">
+          <option value="cr">سجل تجاري</option>
+          <option value="freelance">وثيقة عمل حر</option>
+          <option value="individual">فرد / أسرة منتجة (بدون سجل)</option>
+        </select>
         <button onClick={createSupplier}
           className="flex items-center justify-center gap-2 bg-bayan-green hover:bg-bayan-dark text-white px-6 py-2 rounded-lg transition-all">
           <HiOutlinePlus /> إضافة
@@ -173,6 +196,9 @@ export default function Suppliers() {
                       ? <HiOutlineCheckCircle className="text-green-600 text-xl" />
                       : <HiOutlineExclamationCircle className="text-red-500 text-xl" />}
                     <span className="text-gray-800">{s.name}</span>
+                    <span className={`text-[11px] px-1.5 py-0.5 rounded ${s.vat_registered ? 'bg-blue-50 text-blue-700' : 'bg-gray-100 text-gray-500'}`}>
+                      {s.vat_registered ? 'مسجل ضريبياً' : 'غير مسجل'}
+                    </span>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className={`text-xs px-2 py-0.5 rounded-full ${s.is_compliant ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
@@ -201,6 +227,27 @@ export default function Suppliers() {
           </div>
           {selected && (
             <div className="p-4 space-y-4">
+              <div className="rounded-lg border p-3 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gray-50/50">
+                <label className="text-sm text-gray-600 space-y-1">
+                  <span className="block">ضريبة القيمة المضافة</span>
+                  <select value={selected.vat_registered ? 'yes' : 'no'} disabled={!editable}
+                    onChange={(e) => updateStatus({ vat_registered: e.target.value === 'yes' })}
+                    className="w-full px-3 py-2 rounded-lg border border-gray-300 bg-white">
+                    <option value="no">غير مسجل — لا تُضاف ضريبة على مشترياته</option>
+                    <option value="yes">مسجل — تُضاف 15% (ضريبة مدخلات)</option>
+                  </select>
+                </label>
+                <label className="text-sm text-gray-600 space-y-1">
+                  <span className="block">نوع التسجيل</span>
+                  <select value={selected.registration_type || 'cr'} disabled={!editable}
+                    onChange={(e) => updateStatus({ registration_type: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-gray-300 bg-white">
+                    <option value="cr">سجل تجاري</option>
+                    <option value="freelance">وثيقة عمل حر</option>
+                    <option value="individual">فرد / أسرة منتجة (بدون سجل)</option>
+                  </select>
+                </label>
+              </div>
               {selected.compliance.documents.map((d) => {
                 const st = docStatus(d);
                 const form = docForms[d.doc_type] || { number: '', expiry_date: '' };

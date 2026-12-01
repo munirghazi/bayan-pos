@@ -47,7 +47,7 @@ def add_doc(client, h, sid, doc_type, expiry, verify=True):
 def test_compliance_gate(client):
     h = login(client)
     sid = client.post("/api/suppliers/", headers=h,
-                      json={"name": "مورّد الخير", "iban": "SA0000000000000000000000"}).json()["id"]
+                      json={"name": "مورّد الخير", "iban": "SA0000000000000000000000", "vat_registered": True}).json()["id"]
 
     # brand new supplier: not compliant, all three missing
     comp = client.get(f"/api/suppliers/{sid}/compliance", headers=h).json()
@@ -75,7 +75,7 @@ def test_compliance_gate(client):
 
 def test_expiry_breaks_and_editing_resets_verification(client):
     h = login(client)
-    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد ثانٍ"}).json()["id"]
+    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد ثانٍ", "vat_registered": True}).json()["id"]
     add_doc(client, h, sid, "cr", FUTURE)
     add_doc(client, h, sid, "vat", FUTURE)
     add_doc(client, h, sid, "national_address", FUTURE)

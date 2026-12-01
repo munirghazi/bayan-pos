@@ -25,7 +25,16 @@ from routers.auth import get_current_user, User
 from stock import record_movement, to_base_qty
 from perms import require_perm
 
+import consignment_calc as cc
+
 router = APIRouter()
+
+
+def _consignor_vat_registered(db: Session, consignor_id: int) -> bool:
+    from sqlalchemy import text as _t
+    return bool(db.execute(_t(
+        "SELECT s.vat_registered FROM consignors c JOIN suppliers s ON s.id = c.supplier_id "
+        "WHERE c.id = :c"), {"c": consignor_id}).scalar())
 
 
 # ===================== Schemas =====================
@@ -263,12 +272,19 @@ def issue_sale(db, request: SaleCreate, user, exclude_draft_id: int | None = Non
         ))
         if ci:
             ci.qty_remaining = round(float(ci.qty_remaining) - float(item_data["quantity"]), 3)
-            subtotal = float(item_data["price"]) * float(item_data["quantity"])
-            shop_share = subtotal * (float(ci.commission_percent or 0) / 100.0)
+            due = cc.due_for_sale(
+                pricing_model=ci.pricing_model or cc.PERCENT,
+                commission_percent=ci.commission_percent or 0, supplier_price=ci.supplier_price,
+                qty=item_data["quantity"], line_total=item_data["line_total"],
+                line_vat=item_data["line_vat"],
+                supplier_vat_registered=_consignor_vat_registered(db, ci.consignor_id))
             db.add(ConsignmentLedger(
                 consignor_id=ci.consignor_id, entry_type="accrual", sale_id=sale.id,
-                consignment_item_id=ci.id, amount=round(subtotal - shop_share, 2),
-                note=f"بيع {item_data['quantity']:g} × {item_data['product'].name}"))
+                consignment_item_id=ci.id, amount=float(due["amount"]),
+                qty=float(due["qty"]), retail_gross=float(due["retail_gross"]),
+                retail_net=float(due["retail_net"]), supplier_net=float(due["supplier_net"]),
+                supplier_vat=float(due["supplier_vat"]), vat_registered=due["vat_registered"],
+                note=f"بيع {float(item_data['quantity']):g} × {item_data['product'].name} — {sale.invoice_number}"))
     inv.commit_allocation(db, alloc, doc_hash)
 
     for leaf_id, need in prep["leaf_demand"].items():

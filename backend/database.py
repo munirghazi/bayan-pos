@@ -517,6 +517,9 @@ class Supplier(Base):
     payment_terms = Column(String(100), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # Release 2j: VAT status decides input VAT on purchases and consignment dues
+    vat_registered = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    registration_type = Column(String(12), nullable=False, default="cr", server_default=text("'cr'"))
 
     documents = relationship("SupplierDocument", back_populates="supplier",
                              cascade="all, delete-orphan")
@@ -586,6 +589,7 @@ class ReturnItem(Base):
     vat_rate = Column(_MONEY, nullable=False, default=0)
     line_total = Column(_MONEY, nullable=False)
     line_vat = Column(_MONEY, nullable=False, default=0)
+    consignment_item_id = Column(Integer, ForeignKey("consignment_items.id"), nullable=True)
 
     return_ref = relationship("Return", back_populates="items")
     product = relationship("Product")
@@ -767,6 +771,7 @@ class Consignor(Base):
     email = Column(String(200), nullable=True)
     supplier_id = Column(Integer, ForeignKey("suppliers.id", ondelete="SET NULL"), nullable=True)  # optional link
     default_commission_percent = Column(Float, nullable=False, default=0, server_default=text("0"))
+    default_pricing_model = Column(String(8), nullable=False, default="percent", server_default=text("'percent'"))
     return_period_days = Column(Integer, nullable=True)   # expiry/return window
     payout_terms = Column(Text, nullable=True)
     is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
@@ -793,6 +798,8 @@ class ConsignmentItem(Base):
     qty_remaining = Column(_QTY, nullable=False)
     unit_price = Column(Float, nullable=False)          # agreed sale price
     commission_percent = Column(Float, nullable=False, default=0, server_default=text("0"))  # shop's %
+    pricing_model = Column(String(8), nullable=False, default="percent", server_default=text("'percent'"))
+    supplier_price = Column(Numeric(12, 2, asdecimal=False), nullable=True)   # fixed model, before VAT
     barcode = Column(String(40), nullable=True, index=True)
     status = Column(String(12), nullable=False, default="active", server_default=text("'active'"))
     returned_qty = Column(_QTY, nullable=False, default=0, server_default=text("0"))
@@ -809,6 +816,18 @@ class ConsignmentLedger(Base):
     consignment_item_id = Column(Integer, ForeignKey("consignment_items.id"), nullable=True)
     amount = Column(Float, nullable=False)              # +accrual (owed to consignor), -payout
     note = Column(Text, nullable=True)
+    # Release 2j: the figures behind the amount
+    qty = Column(Numeric(14, 3, asdecimal=False), nullable=True)
+    retail_gross = Column(Numeric(12, 2, asdecimal=False), nullable=True)
+    retail_net = Column(Numeric(12, 2, asdecimal=False), nullable=True)
+    supplier_net = Column(Numeric(12, 2, asdecimal=False), nullable=True)
+    supplier_vat = Column(Numeric(12, 2, asdecimal=False), nullable=True)
+    vat_registered = Column(Boolean, nullable=True)
+    accrual_id = Column(Integer, ForeignKey("consignment_ledger.id"), nullable=True)
+    return_id = Column(Integer, ForeignKey("returns.id"), nullable=True)
+    doc_type = Column(String(20), nullable=True)
+    doc_number = Column(String(60), nullable=True)
+    doc_date = Column(Date, nullable=True)
     created_at = Column(DateTime, server_default=text("now()"))
 
 

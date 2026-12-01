@@ -46,11 +46,11 @@ def test_consignment_end_to_end(client):
     assert client.get(f"/api/products/{pid}", headers=hh).json()["stock"] == 0
     # statement: consignor share = 200 × (1-0.30) = 140 accrued
     st = client.get(f"/api/consignment/consignors/{cid}/statement", headers=hh).json()
-    assert st["accrued"] == 140.0 and st["balance"] == 140.0
+    assert st["accrued"] == 121.74 and st["balance"] == 121.74   # 2j: 70% of 200 before VAT (173.91)
     # payout 100 -> balance 40
     client.post("/api/consignment/payout", headers=hh, json={"consignor_id": cid, "amount": 100})
     st2 = client.get(f"/api/consignment/consignors/{cid}/statement", headers=hh).json()
-    assert st2["paid"] == 100.0 and st2["balance"] == 40.0
+    assert st2["paid"] == 100.0 and st2["balance"] == 21.74
 
 def test_consignment_insufficient_stock(client):
     hh = h(client)
@@ -102,7 +102,7 @@ def test_v2_scan_lookup_then_sell(client):
         "items": [{"product_id": pid, "quantity": 1, "consignment_item_id": lot["id"]}], "payment_method": "cash"})
     assert sale.status_code == 200, sale.text
     st = client.get(f"/api/consignment/consignors/{con['id']}/statement", headers=hh).json()
-    assert st["accrued"] == 300.0
+    assert st["accrued"] == 260.87   # 2j: share of the price before VAT
     # lot now sold out -> lookup 404
     assert client.get(f"/api/consignment/lookup?code={bc}", headers=hh).status_code == 404
 
@@ -140,4 +140,4 @@ def test_c_new_item_creates_hidden_consignment_product(client):
         "payment_method": "cash"})
     assert sale.status_code == 200, sale.text
     st = client.get(f"/api/consignment/consignors/{con['id']}/statement", headers=hh).json()
-    assert st["accrued"] == 640.0   # 800 × (1-0.20)
+    assert st["accrued"] == 556.52   # 2j: 800/1.15 × (1-0.20)

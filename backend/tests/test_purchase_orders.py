@@ -30,7 +30,7 @@ def login(client, tenant="bayan"):
 
 
 def make_supplier(client, h, compliant):
-    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد PO"}).json()["id"]
+    sid = client.post("/api/suppliers/", headers=h, json={"name": "مورّد PO", "vat_registered": True}).json()["id"]
     if compliant:
         for dt in ("cr", "vat", "national_address"):
             client.put(f"/api/suppliers/{sid}/document", headers=h,

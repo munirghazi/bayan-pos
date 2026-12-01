@@ -14,6 +14,7 @@ from routers.suppliers import require_compliant, supplier_compliance
 router = APIRouter()
 
 DRAFT, SUBMITTED, APPROVED, CANCELLED = "draft", "submitted", "approved", "cancelled"
+SUPPLIER_VAT_RATE = 15.0       # the standard KSA rate a registered supplier charges
 
 
 # ===================== Schemas =====================
@@ -57,11 +58,18 @@ def _format(db, po: PurchaseOrder) -> dict:
             "unit_cost": ln.unit_cost, "received_qty": ln.received_qty, "line_total": line_total,
         })
     sup = po.supplier
+    # Release 2j: unit costs are entered BEFORE VAT; a VAT-registered supplier adds
+    # 15% on top (recoverable input VAT), an unregistered one adds nothing.
+    vat_registered = bool(sup and sup.vat_registered)
+    vat = round(total * SUPPLIER_VAT_RATE / 100, 2) if vat_registered else 0.0
     return {
         "id": po.id, "po_number": po.po_number, "supplier_id": po.supplier_id,
         "supplier_name": sup.name if sup else None,
         "supplier_compliant": supplier_compliance(sup)["is_compliant"] if sup else False,
+        "supplier_vat_registered": vat_registered,
         "status": po.status, "notes": po.notes, "total": round(total, 2),
+        "vat_rate": SUPPLIER_VAT_RATE if vat_registered else 0, "vat_amount": vat,
+        "grand_total": round(total + vat, 2),
         "created_by": po.created_by, "approved_by": po.approved_by,
         "approved_at": po.approved_at, "created_at": po.created_at,
         "lines": lines,

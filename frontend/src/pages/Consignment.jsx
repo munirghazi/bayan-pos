@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import { consignmentAPI, productsAPI, suppliersAPI, apiError } from '../services/api';
 import { SarIcon } from '../components/SarIcon';
 import toast from 'react-hot-toast';
-import { HiOutlineArchive, HiOutlinePlus, HiOutlineTrash, HiOutlineDocumentText, HiOutlineCash, HiOutlinePrinter, HiOutlineCog } from 'react-icons/hi';
+import { HiOutlineArchive, HiOutlinePlus, HiOutlineTrash, HiOutlineDocumentText, HiOutlineCash, HiOutlinePrinter, HiOutlineCog, HiOutlinePencil, HiOutlineDocumentDownload } from 'react-icons/hi';
+import { downloadReportPDF, money, neg, ltr } from '../utils/reportPDF';
 import PrintLabelsModal from '../components/PrintLabelsModal';
 import { Button, EmptyState } from '../components/ui';
 
@@ -22,6 +23,7 @@ export default function Consignment({ embedded = false }) {
   const [products, setProducts] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [showConsignor, setShowConsignor] = useState(false);
+  const [editConsignor, setEditConsignor] = useState(null);
   const [showIntake, setShowIntake] = useState(false);
   const [statementFor, setStatementFor] = useState(null);
   const [printItems, setPrintItems] = useState(null);
@@ -66,7 +68,7 @@ export default function Consignment({ embedded = false }) {
           </h1>
         )}
         <div className="flex gap-2">
-          <Button variant="secondary" size="sm" icon={<HiOutlinePlus />} onClick={() => setShowConsignor(true)}>مودِع جديد</Button>
+          <Button variant="secondary" size="sm" icon={<HiOutlinePlus />} onClick={() => setShowConsignor(true)}>مورّد أمانات جديد</Button>
           <Button variant="primary" size="sm" icon={<HiOutlineArchive />} onClick={() => setShowIntake(true)}>استلام أمانة</Button>
         </div>
       </div>
@@ -87,16 +89,18 @@ export default function Consignment({ embedded = false }) {
 
       {/* Summary report */}
       <div className="bg-white rounded-xl border p-6">
-        <h2 className="font-bold text-gray-800 mb-3">ملخص المودِعين</h2>
+        <h2 className="font-bold text-gray-800 mb-3">موردو الأمانات</h2>
         {report.length === 0 ? (
-          <p className="text-gray-400 text-sm">لا يوجد مودِعون بعد.</p>
+          <p className="text-gray-400 text-sm">لا يوجد موردو أمانات بعد. أضف المورّد أولاً ثم «استلام أمانة».</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-gray-500 border-b">
-                  <th className="py-2 text-right">المودِع</th>
-                  <th className="text-right">قيمة المخزون</th>
+                  <th className="py-2 text-right">المورّد</th>
+                  <th className="text-right">الضريبة</th>
+                  <th className="text-right">المخزون بسعر البيع</th>
+                  <th className="text-right">بسعر المورّد</th>
                   <th className="text-right">مستحق</th>
                   <th className="text-right">مدفوع</th>
                   <th className="text-right">الرصيد</th>
@@ -106,12 +110,19 @@ export default function Consignment({ embedded = false }) {
               <tbody>
                 {report.map((r) => (
                   <tr key={r.consignor_id} className="border-b last:border-0">
-                    <td className="py-2 font-medium text-gray-800">{r.name}</td>
+                    <td className="py-2 font-medium text-gray-800">{r.name}
+                      <span className="block text-[11px] font-normal text-gray-400">{r.default_pricing_model === 'fixed' ? 'سعر ثابت' : 'نسبة من السعر'}</span></td>
+                    <td><span className={`text-[11px] px-1.5 py-0.5 rounded ${r.vat_registered ? 'bg-blue-50 text-blue-700' : 'bg-gray-100 text-gray-500'}`}>{r.vat_registered ? 'مسجل' : 'غير مسجل'}</span></td>
                     <td>{r.on_hand_value.toFixed(2)}</td>
+                    <td>{(r.on_hand_supplier_value ?? 0).toFixed(2)}</td>
                     <td>{r.accrued.toFixed(2)}</td>
                     <td>{r.paid.toFixed(2)}</td>
                     <td className={r.balance > 0 ? 'font-bold text-amber-600' : 'text-gray-600'}>{r.balance.toFixed(2)}</td>
-                    <td className="text-left">
+                    <td className="text-left whitespace-nowrap">
+                      <button onClick={() => setEditConsignor(consignors.find((c) => c.id === r.consignor_id))}
+                        className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded inline-flex items-center gap-1 ml-1">
+                        <HiOutlinePencil /> تعديل
+                      </button>
                       <button onClick={() => setStatementFor(r.consignor_id)}
                         className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded inline-flex items-center gap-1">
                         <HiOutlineDocumentText /> كشف حساب
@@ -148,6 +159,9 @@ export default function Consignment({ embedded = false }) {
                     <div className="min-w-0">
                       <h4 className="font-bold text-gray-800 truncate">{lot.product_name}</h4>
                       <p className="text-xs text-gray-400 font-mono mt-0.5" dir="ltr">{lot.barcode}</p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        {lot.pricing_model === 'fixed' ? `للمورّد ${Number(lot.supplier_price).toFixed(2)} ثابت` : `للمورّد ${Number(lot.supplier_unit_net).toFixed(2)} (نسبة المتجر ${lot.commission_percent}%)`}
+                      </p>
                     </div>
                     <p className="font-bold text-bayan-green text-lg whitespace-nowrap">{Number(lot.unit_price).toFixed(2)} <SarIcon size={15} /></p>
                   </div>
@@ -171,6 +185,10 @@ export default function Consignment({ embedded = false }) {
         <ConsignorModal suppliers={suppliers} onClose={() => setShowConsignor(false)}
           onSaved={() => { setShowConsignor(false); load(); }} />
       )}
+      {editConsignor && (
+        <ConsignorModal suppliers={suppliers} consignor={editConsignor} onClose={() => setEditConsignor(null)}
+          onSaved={() => { setEditConsignor(null); load(); }} />
+      )}
       {showIntake && (
         <IntakeModal consignors={consignors} products={products}
           onClose={() => setShowIntake(false)} onSaved={() => { setShowIntake(false); load(); }}
@@ -187,68 +205,154 @@ export default function Consignment({ embedded = false }) {
   );
 }
 
-function ConsignorModal({ suppliers, onClose, onSaved }) {
-  const [form, setForm] = useState({ name: '', phone: '', email: '', supplier_id: '', default_commission_percent: '', return_period_days: '', payout_terms: '' });
+const MODEL_LABEL = { percent: 'نسبة من سعر البيع قبل الضريبة', fixed: 'سعر ثابت للمورّد' };
+const n2 = (v) => Number(v || 0).toFixed(2);
+
+function ConsignorModal({ suppliers, consignor, onClose, onSaved }) {
+  const editing = !!consignor;
+  const [form, setForm] = useState(editing ? {
+    name: consignor.name || '', phone: consignor.phone || '', email: consignor.email || '', supplier_id: '',
+    vat_registered: consignor.vat_registered ? 'yes' : 'no', vat_number: consignor.vat_number || '',
+    registration_type: consignor.registration_type || 'cr',
+    default_pricing_model: consignor.default_pricing_model || 'percent',
+    default_commission_percent: String(consignor.default_commission_percent ?? ''),
+    return_period_days: consignor.return_period_days ?? '', payout_terms: consignor.payout_terms || '',
+  } : { name: '', phone: '', email: '', supplier_id: '', vat_registered: 'no', vat_number: '', registration_type: 'cr',
+    default_pricing_model: 'percent', default_commission_percent: '', return_period_days: '', payout_terms: '' });
+  const set = (k) => (v) => setForm({ ...form, [k]: v });
+  const linked = !editing && form.supplier_id;
   const save = async () => {
     if (!form.name.trim()) { toast.error('الاسم مطلوب'); return; }
+    if (!linked && form.vat_registered === 'yes' && !/^3\d{13}3$/.test(form.vat_number.trim())) {
+      toast.error('الرقم الضريبي: 15 رقماً يبدأ وينتهي بالرقم 3'); return;
+    }
+    const body = {
+      name: form.name.trim(), phone: form.phone || null, email: form.email || null,
+      default_pricing_model: form.default_pricing_model,
+      default_commission_percent: parseFloat(form.default_commission_percent || 0),
+      return_period_days: form.return_period_days !== '' ? parseInt(form.return_period_days) : null,
+      payout_terms: form.payout_terms || null,
+    };
+    if (linked) body.supplier_id = parseInt(form.supplier_id);
+    else Object.assign(body, {
+      vat_registered: form.vat_registered === 'yes',
+      vat_number: form.vat_registered === 'yes' ? form.vat_number.trim() : null,
+      registration_type: form.registration_type,
+    });
     try {
-      await consignmentAPI.createConsignor({
-        name: form.name.trim(), phone: form.phone || null, email: form.email || null,
-        supplier_id: form.supplier_id ? parseInt(form.supplier_id) : null,
-        default_commission_percent: parseFloat(form.default_commission_percent || 0),
-        return_period_days: form.return_period_days ? parseInt(form.return_period_days) : null,
-        payout_terms: form.payout_terms || null,
-      });
-      toast.success('تم إضافة المودِع');
+      if (editing) await consignmentAPI.updateConsignor(consignor.id, body);
+      else await consignmentAPI.createConsignor(body);
+      toast.success(editing ? 'تم حفظ بيانات المورّد' : 'تمت إضافة المورّد');
       onSaved();
     } catch (e) { toast.error(apiError(e, 'تعذر الحفظ')); }
   };
   return (
-    <Modal title="مودِع جديد" onClose={onClose}>
-      <Field label="الاسم" value={form.name} onChange={(v) => setForm({ ...form, name: v })} />
-      <Field label="الجوال" value={form.phone} onChange={(v) => setForm({ ...form, phone: v })} ltr />
-      <Field label="البريد" value={form.email} onChange={(v) => setForm({ ...form, email: v })} ltr />
-      <div className="mt-3">
-        <label className="text-sm text-gray-600">ربط بمورّد (اختياري)</label>
-        <select value={form.supplier_id} onChange={(e) => setForm({ ...form, supplier_id: e.target.value })}
-          className="w-full mt-1 px-3 py-2 rounded-lg border border-gray-300 outline-none focus:ring-2 focus:ring-bayan-green bg-white">
-          <option value="">— بدون —</option>
-          {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+    <Modal title={editing ? `تعديل «${consignor.name}»` : 'مورّد أمانات جديد'} wide onClose={onClose}>
+      <Field label="الاسم" value={form.name} onChange={set('name')} />
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="الجوال" value={form.phone} onChange={set('phone')} ltr />
+        <Field label="البريد" value={form.email} onChange={set('email')} ltr />
+      </div>
+      {!editing && (
+        <div className="mt-3">
+          <label className="text-sm text-gray-600">مورّد مسجّل مسبقاً في «الموردون» (اختياري)</label>
+          <Select value={form.supplier_id} onChange={set('supplier_id')}>
+            <option value="">— لا، أنشئ ملف مورّد جديد بنفس الاسم —</option>
+            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}{s.vat_registered ? ' — مسجل ضريبياً' : ''}</option>)}
+          </Select>
+        </div>
+      )}
+      {!linked && (
+        <div className="mt-3 rounded-xl border p-3 bg-gray-50/60">
+          <p className="text-sm font-medium text-gray-700">الحالة الضريبية للمورّد</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="mt-2">
+              <Select value={form.vat_registered} onChange={set('vat_registered')}>
+                <option value="no">غير مسجل في الضريبة</option>
+                <option value="yes">مسجل في الضريبة</option>
+              </Select>
+            </div>
+            <div className="mt-2">
+              <Select value={form.registration_type} onChange={set('registration_type')}>
+                <option value="cr">سجل تجاري</option>
+                <option value="freelance">وثيقة عمل حر</option>
+                <option value="individual">فرد / أسرة منتجة</option>
+              </Select>
+            </div>
+          </div>
+          {form.vat_registered === 'yes' && <Field label="الرقم الضريبي للمورّد" value={form.vat_number} onChange={set('vat_number')} ltr />}
+          <p className="text-xs text-gray-500 mt-2">المسجل في الضريبة يُضاف إلى مستحقه 15% ويُطلب منه فاتورة ضريبية عند السداد. المستندات (السجل، الشهادة، العنوان) تُرفع من شاشة «الموردون».</p>
+        </div>
+      )}
+      <div className="mt-3 rounded-xl border p-3">
+        <p className="text-sm font-medium text-gray-700">طريقة التسعير الافتراضية (يمكن تغييرها لكل صنف عند الاستلام)</p>
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          {['percent', 'fixed'].map((m) => (
+            <button key={m} type="button" onClick={() => set('default_pricing_model')(m)}
+              className={`text-sm rounded-lg border px-3 py-2 ${form.default_pricing_model === m ? 'border-bayan-green bg-bayan-light/40 text-bayan-green font-medium' : 'border-gray-200 text-gray-600'}`}>
+              {MODEL_LABEL[m]}
+            </button>
+          ))}
+        </div>
+        {form.default_pricing_model === 'percent'
+          ? <Field label="نسبة المتجر % (للمورّد الباقي من السعر قبل الضريبة)" value={form.default_commission_percent} onChange={set('default_commission_percent')} ltr />
+          : <p className="text-xs text-gray-500 mt-2">يُدخل سعر المورّد لكل صنف عند الاستلام (قبل ضريبة المورّد).</p>}
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="عمولة المتجر الافتراضية %" value={form.default_commission_percent} onChange={(v) => setForm({ ...form, default_commission_percent: v })} ltr />
-        <Field label="مدة الإرجاع (أيام)" value={form.return_period_days} onChange={(v) => setForm({ ...form, return_period_days: v })} ltr />
+        <Field label="مدة الإرجاع (أيام)" value={form.return_period_days} onChange={set('return_period_days')} ltr />
+        <Field label="شروط السداد" value={form.payout_terms} onChange={set('payout_terms')} />
       </div>
-      <Field label="شروط السداد (اختياري)" value={form.payout_terms} onChange={(v) => setForm({ ...form, payout_terms: v })} />
       <SaveRow onClose={onClose} onSave={save} />
     </Modal>
   );
 }
 
+const emptyIntakeLine = (model) => ({ item_text: '', qty: '', unit_price: '', pricing_model: model || '', commission_percent: '', supplier_price: '', barcode: '' });
+
 function IntakeModal({ consignors, products, onClose, onSaved, onPrint }) {
   const [consignorId, setConsignorId] = useState('');
-  const [lines, setLines] = useState([{ item_text: '', qty: '', unit_price: '', commission_percent: '', barcode: '' }]);
+  const consignor = consignors.find((c) => c.id === parseInt(consignorId));
+  const [lines, setLines] = useState([emptyIntakeLine()]);
   const [result, setResult] = useState(null);
   const setLine = (i, f, v) => setLines(lines.map((l, idx) => idx === i ? { ...l, [f]: v } : l));
-  const addLine = () => setLines([...lines, { item_text: '', qty: '', unit_price: '', commission_percent: '', barcode: '' }]);
+  const addLine = () => setLines([...lines, emptyIntakeLine()]);
   const rmLine = (i) => setLines(lines.filter((_, idx) => idx !== i));
+  const modelOf = (l) => l.pricing_model || consignor?.default_pricing_model || 'percent';
+
+  const preview = (l) => {
+    const price = parseFloat(l.unit_price);
+    if (!price) return null;
+    const net = price / 1.15;
+    let sup;
+    if (modelOf(l) === 'fixed') {
+      sup = parseFloat(l.supplier_price);
+      if (isNaN(sup)) return null;
+    } else {
+      const pct = l.commission_percent !== '' ? parseFloat(l.commission_percent) : (consignor?.default_commission_percent || 0);
+      sup = net * (100 - pct) / 100;
+    }
+    const vat = consignor?.vat_registered ? sup * 0.15 : 0;
+    return { net, sup, vat, margin: net - sup };
+  };
 
   const save = async () => {
-    if (!consignorId) { toast.error('اختر المودِع'); return; }
+    if (!consignorId) { toast.error('اختر المورّد'); return; }
     const byName = {};
     products.forEach((pp) => { byName[(pp.name || '').trim()] = pp.id; });
     const chosen = lines.filter((l) => (l.item_text || '').trim() && l.qty);
-    const meta = [];   // remember display name per line for the result panel
+    const meta = [];
     const payloadLines = chosen.map((l) => {
       const text = l.item_text.trim();
       const pid = byName[text];
+      const model = modelOf(l);
       meta.push({ name: text, price: parseFloat(l.unit_price || 0) });
       return {
         ...(pid ? { product_id: pid } : { item_name: text }),
         qty: parseFloat(l.qty),
         unit_price: parseFloat(l.unit_price || 0),
-        commission_percent: l.commission_percent === '' ? null : parseFloat(l.commission_percent),
+        pricing_model: model,
+        commission_percent: model === 'percent' && l.commission_percent !== '' ? parseFloat(l.commission_percent) : null,
+        supplier_price: model === 'fixed' && l.supplier_price !== '' ? parseFloat(l.supplier_price) : null,
         barcode: l.barcode ? l.barcode.trim() : null,
       };
     });
@@ -258,6 +362,7 @@ function IntakeModal({ consignors, products, onClose, onSaved, onPrint }) {
       const rows = (data.items || []).map((it, idx) => ({
         name: meta[idx]?.name || '—', price: meta[idx]?.price, barcode: it.barcode,
       }));
+      (data.warnings || []).forEach((w) => toast(w, { icon: '⚠️', duration: 8000 }));
       toast.success('تم استلام الأمانة');
       setResult(rows);
     } catch (e) { toast.error(apiError(e, 'تعذر الحفظ')); }
@@ -284,43 +389,79 @@ function IntakeModal({ consignors, products, onClose, onSaved, onPrint }) {
   }
 
   return (
-    <Modal title="استلام أمانة" wide onClose={onClose}>
+    <Modal title="استلام أمانة" xwide onClose={onClose}>
       <div>
-        <label className="text-sm text-gray-600">المودِع</label>
-        <select value={consignorId} onChange={(e) => setConsignorId(e.target.value)}
-          className="w-full mt-1 px-3 py-2 rounded-lg border border-gray-300 outline-none focus:ring-2 focus:ring-bayan-green bg-white">
+        <label className="text-sm text-gray-600">المورّد</label>
+        <Select value={consignorId} onChange={setConsignorId}>
           <option value="">— اختر —</option>
-          {consignors.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
+          {consignors.filter((c) => c.is_active !== false).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </Select>
+        {consignor && (
+          <p className="text-xs text-gray-500 mt-1">
+            {consignor.vat_registered ? 'مسجل في الضريبة — يُضاف 15% إلى مستحقه' : 'غير مسجل في الضريبة — لا ضريبة على مستحقه'}
+            {' · '}الافتراضي: {MODEL_LABEL[consignor.default_pricing_model || 'percent']}
+            {consignor.default_pricing_model !== 'fixed' && ` (نسبة المتجر ${consignor.default_commission_percent || 0}%)`}
+          </p>
+        )}
       </div>
       <datalist id="consign-products">
         {products.map((p) => <option key={p.id} value={p.name} />)}
       </datalist>
-      <p className="mt-3 text-xs text-gray-400">اختر منتجاً موجوداً لإعادة البيع، أو اكتب اسم صنف جديد للأمانات الفريدة (لن يظهر في كتالوج منتجاتك).</p>
-      <div className="mt-4 space-y-2">
-        <div className="grid grid-cols-12 gap-2 text-xs text-gray-500">
-          <span className="col-span-4">الصنف</span><span className="col-span-1">الكمية</span>
-          <span className="col-span-2">سعر البيع</span><span className="col-span-2">عمولة%</span>
-          <span className="col-span-2">باركود</span><span></span>
-        </div>
-        {lines.map((l, i) => (
-          <div key={i} className="grid grid-cols-12 gap-2 items-center">
-            <input list="consign-products" value={l.item_text} onChange={(e) => setLine(i, 'item_text', e.target.value)}
-              placeholder="اختر منتجاً أو اكتب اسم صنف"
-              className="col-span-4 px-2 py-2 rounded-lg border border-gray-300 outline-none bg-white text-sm" />
-            <input type="number" step="any" value={l.qty} onChange={(e) => setLine(i, 'qty', e.target.value)}
-              className="col-span-1 px-1 py-2 rounded-lg border border-gray-300 text-center text-sm" />
-            <input type="number" step="any" value={l.unit_price} onChange={(e) => setLine(i, 'unit_price', e.target.value)}
-              className="col-span-2 px-2 py-2 rounded-lg border border-gray-300 text-center text-sm" />
-            <input type="number" step="any" value={l.commission_percent} onChange={(e) => setLine(i, 'commission_percent', e.target.value)}
-              placeholder="افتراضي"
-              className="col-span-2 px-2 py-2 rounded-lg border border-gray-300 text-center text-sm" />
-            <input type="text" dir="ltr" value={l.barcode} onChange={(e) => setLine(i, 'barcode', e.target.value)}
-              placeholder="تلقائي"
-              className="col-span-2 px-2 py-2 rounded-lg border border-gray-300 text-center text-sm" />
-            <button onClick={() => rmLine(i)} className="col-span-1 text-red-400 hover:text-red-600 flex justify-center"><HiOutlineTrash /></button>
-          </div>
-        ))}
+      <p className="mt-3 text-xs text-gray-400">اختر منتجاً موجوداً لإعادة البيع، أو اكتب اسم صنف جديد. سعر البيع شامل الضريبة. سعر المورّد (للسعر الثابت) قبل ضريبة المورّد.</p>
+      <div className="mt-4 space-y-3">
+        {lines.map((l, i) => {
+          const model = modelOf(l);
+          const pv = preview(l);
+          return (
+            <div key={i} className="rounded-xl border p-3 space-y-2">
+              <div className="grid grid-cols-12 gap-2 items-end">
+                <label className="col-span-12 sm:col-span-5 text-xs text-gray-500">الصنف
+                  <input list="consign-products" value={l.item_text} onChange={(e) => setLine(i, 'item_text', e.target.value)}
+                    placeholder="اختر منتجاً أو اكتب اسم صنف" className="mt-1 w-full px-2 py-2 rounded-lg border border-gray-300 outline-none bg-white text-sm text-gray-800" />
+                </label>
+                <label className="col-span-3 sm:col-span-2 text-xs text-gray-500">الكمية
+                  <input type="number" step="any" value={l.qty} onChange={(e) => setLine(i, 'qty', e.target.value)}
+                    className="mt-1 w-full px-1 py-2 rounded-lg border border-gray-300 text-center text-sm text-gray-800" />
+                </label>
+                <label className="col-span-5 sm:col-span-2 text-xs text-gray-500">سعر البيع (شامل)
+                  <input type="number" step="any" value={l.unit_price} onChange={(e) => setLine(i, 'unit_price', e.target.value)}
+                    className="mt-1 w-full px-2 py-2 rounded-lg border border-gray-300 text-center text-sm text-gray-800" />
+                </label>
+                <label className="col-span-4 sm:col-span-3 text-xs text-gray-500">باركود
+                  <input type="text" dir="ltr" value={l.barcode} onChange={(e) => setLine(i, 'barcode', e.target.value)}
+                    placeholder="تلقائي" className="mt-1 w-full px-2 py-2 rounded-lg border border-gray-300 text-center text-sm text-gray-800" />
+                </label>
+              </div>
+              <div className="grid grid-cols-12 gap-2 items-end">
+                <label className="col-span-12 sm:col-span-5 text-xs text-gray-500">طريقة التسعير
+                  <select value={model} onChange={(e) => setLine(i, 'pricing_model', e.target.value)}
+                    className="mt-1 w-full px-2 py-2 rounded-lg border border-gray-300 bg-white text-sm text-gray-800">
+                    <option value="percent">{MODEL_LABEL.percent}</option>
+                    <option value="fixed">{MODEL_LABEL.fixed}</option>
+                  </select>
+                </label>
+                {model === 'percent' ? (
+                  <label className="col-span-6 sm:col-span-3 text-xs text-gray-500">نسبة المتجر %
+                    <input type="number" step="any" value={l.commission_percent} onChange={(e) => setLine(i, 'commission_percent', e.target.value)}
+                      placeholder={`افتراضي ${consignor?.default_commission_percent ?? 0}`} className="mt-1 w-full px-2 py-2 rounded-lg border border-gray-300 text-center text-sm text-gray-800" />
+                  </label>
+                ) : (
+                  <label className="col-span-6 sm:col-span-3 text-xs text-gray-500">سعر المورّد للوحدة
+                    <input type="number" step="any" value={l.supplier_price} onChange={(e) => setLine(i, 'supplier_price', e.target.value)}
+                      className="mt-1 w-full px-2 py-2 rounded-lg border border-gray-300 text-center text-sm text-gray-800" />
+                  </label>
+                )}
+                <div className="col-span-5 sm:col-span-3 text-xs text-gray-500 leading-5">
+                  {pv ? (<>
+                    <div>للمورّد/وحدة: <b className="text-gray-800">{n2(pv.sup)}</b>{pv.vat ? <> + ض {n2(pv.vat)}</> : null}</div>
+                    <div className={pv.margin <= 0 ? 'text-red-600' : ''}>هامش المتجر: <b>{n2(pv.margin)}</b> من {n2(pv.net)}</div>
+                  </>) : '—'}
+                </div>
+                <button onClick={() => rmLine(i)} className="col-span-1 text-red-400 hover:text-red-600 flex justify-center pb-2" title="حذف السطر"><HiOutlineTrash /></button>
+              </div>
+            </div>
+          );
+        })}
         <button onClick={addLine} className="text-sm text-bayan-green hover:text-bayan-dark flex items-center gap-1"><HiOutlinePlus /> إضافة صنف</button>
       </div>
       <SaveRow onClose={onClose} onSave={save} label="استلام" />
@@ -328,58 +469,187 @@ function IntakeModal({ consignors, products, onClose, onSaved, onPrint }) {
   );
 }
 
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });
+const monthStart = () => today().slice(0, 8) + '01';
+const ENTRY_TONE = { accrual: 'text-gray-800', reversal: 'text-red-600', payout: 'text-emerald-700', return: 'text-gray-500' };
+
 function StatementModal({ consignorId, onClose, onPaid }) {
   const [st, setSt] = useState(null);
-  const [amount, setAmount] = useState('');
-  const load = () => consignmentAPI.getStatement(consignorId).then(({ data }) => setSt(data)).catch(() => {});
-  useEffect(() => { load(); }, [consignorId]);
+  const [from, setFrom] = useState(monthStart());
+  const [to, setTo] = useState(today());
+  const [pay, setPay] = useState({ amount: '', doc_type: '', doc_number: '', doc_date: '', note: '' });
+  const [busy, setBusy] = useState(false);
+  const load = () => consignmentAPI.getStatement(consignorId, { date_from: from || undefined, date_to: to || undefined })
+    .then(({ data }) => setSt(data)).catch((e) => toast.error(apiError(e, 'تعذر تحميل الكشف')));
+  useEffect(() => { load(); }, [consignorId, from, to]);
 
   const payout = async () => {
-    const a = parseFloat(amount);
+    const a = parseFloat(pay.amount);
     if (isNaN(a) || a <= 0) { toast.error('أدخل مبلغاً صحيحاً'); return; }
     try {
-      await consignmentAPI.createPayout({ consignor_id: consignorId, amount: a });
+      const { data } = await consignmentAPI.createPayout({
+        consignor_id: consignorId, amount: a, note: pay.note || null,
+        doc_type: pay.doc_type || null, doc_number: pay.doc_number || null, doc_date: pay.doc_date || null,
+      });
+      if (data.warning) toast(data.warning, { icon: '⚠️', duration: 9000 });
       toast.success('تم تسجيل الدفعة');
-      setAmount(''); load(); onPaid && onPaid();
+      setPay({ amount: '', doc_type: '', doc_number: '', doc_date: '', note: '' });
+      load(); onPaid && onPaid();
     } catch (e) { toast.error(apiError(e, 'تعذر تسجيل الدفعة')); }
   };
 
+  const exportPDF = async () => {
+    if (!st) return;
+    setBusy(true);
+    try {
+      const c = st.consignor, t = st.totals;
+      await downloadReportPDF({
+        title: 'كشف حساب مورّد أمانات',
+        subtitle: `${c.name} — ${st.date_from ? `من ${st.date_from} إلى ${st.date_to || today()}` : 'كل الفترات'}`,
+        meta: [['الحالة الضريبية', c.vat_registered ? `مسجل — ${c.vat_number || ''}` : 'غير مسجل'],
+               ['طريقة التسعير الافتراضية', MODEL_LABEL[c.default_pricing_model] || '']],
+        summary: [
+          { label: 'الرصيد الافتتاحي', value: money(st.opening_balance) },
+          { label: 'المبيعات قبل الضريبة', value: money(t.retail_net) },
+          { label: 'مستحق المورّد (صافي)', value: money(t.supplier_net) },
+          { label: 'ضريبة المورّد', value: money(t.supplier_vat) },
+          { label: 'المستحق للفترة', value: money(t.due) },
+          { label: 'المدفوع', value: money(t.paid) },
+          { label: 'الرصيد الختامي', value: money(st.closing_balance) },
+          { label: 'هامش المتجر', value: money(t.shop_margin) },
+        ],
+        sections: [
+          { title: 'الحركات', columns: [
+              { label: 'التاريخ', key: 'date', align: 'left' }, { label: 'النوع', key: 'type_label' },
+              { label: 'المستند', value: (r) => ltr(r.document || '—'), align: 'left' },
+              { label: 'الصنف', value: (r) => r.product_name || r.doc_type_label || r.note || '' },
+              { label: 'الكمية', value: (r) => (r.qty == null ? '' : ltr(r.qty)) },
+              { label: 'البيع قبل الضريبة', value: (r) => (r.retail_net == null ? '' : money(r.retail_net)) },
+              { label: 'للمورّد', value: (r) => (r.supplier_net == null ? '' : money(r.supplier_net)) },
+              { label: 'ضريبة', value: (r) => (r.supplier_vat == null ? '' : money(r.supplier_vat)) },
+              { label: 'المبلغ', value: (r) => (r.amount < 0 ? neg(-r.amount) : money(r.amount)) }],
+            rows: st.entries,
+            footer: ['', '', '', 'الإجمالي', ltr(t.qty_sold - t.qty_returned_by_customers), money(t.retail_net),
+                     money(t.supplier_net), money(t.supplier_vat), money(t.due - t.paid)] },
+          { title: 'حركة المخزون', columns: [
+              { label: 'الصنف', key: 'product_name' }, { label: 'الباركود', value: (r) => ltr(r.barcode), align: 'left' },
+              { label: 'التسعير', value: (r) => (r.pricing_model === 'fixed' ? `ثابت ${money(r.supplier_price)}` : `نسبة المتجر ${r.commission_percent}%`) },
+              { label: 'سعر البيع', value: (r) => money(r.unit_price) },
+              { label: 'مستلم', value: (r) => ltr(r.received_in_period) }, { label: 'مباع', value: (r) => ltr(r.sold_in_period) },
+              { label: 'مرتجع عملاء', value: (r) => ltr(r.customer_returns_in_period) },
+              { label: 'أُعيد للمورّد', value: (r) => ltr(r.returned_to_supplier_in_period) },
+              { label: 'المتبقي الآن', value: (r) => ltr(r.qty_remaining) }],
+            rows: st.stock },
+        ],
+        filename: `كشف_${c.name}_${st.date_to || today()}`,
+      });
+    } catch (e) { toast.error('تعذر إنشاء ملف PDF'); }
+    finally { setBusy(false); }
+  };
+
+  const t = st?.totals;
   return (
-    <Modal title="كشف حساب المودِع" wide onClose={onClose}>
+    <Modal title={st ? `كشف حساب — ${st.consignor.name}` : 'كشف حساب المورّد'} xwide onClose={onClose}>
+      <div className="flex flex-wrap items-end gap-2 mb-4">
+        <label className="text-xs text-gray-500">من
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="block mt-1 px-2 py-1.5 rounded-lg border border-gray-300 text-sm" />
+        </label>
+        <label className="text-xs text-gray-500">إلى
+          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="block mt-1 px-2 py-1.5 rounded-lg border border-gray-300 text-sm" />
+        </label>
+        <button onClick={() => { setFrom(''); setTo(''); }} className="text-xs text-bayan-green hover:underline pb-2">كل الفترات</button>
+        <div className="flex-1" />
+        <Button variant="secondary" size="sm" icon={<HiOutlineDocumentDownload />} loading={busy} onClick={exportPDF} disabled={!st}>تصدير PDF</Button>
+      </div>
       {!st ? <p className="text-gray-400 text-sm">جارٍ التحميل…</p> : (
         <>
-          <div className="grid grid-cols-3 gap-3 text-center mb-4">
-            <Stat label="مستحق" value={st.accrued} />
-            <Stat label="مدفوع" value={st.paid} />
-            <Stat label="الرصيد" value={st.balance} highlight />
+          <p className="text-xs text-gray-500 mb-2">
+            {st.consignor.vat_registered ? `مسجل في الضريبة (${st.consignor.vat_number || '—'}) — مستحقه يشمل 15%` : 'غير مسجل في الضريبة — مستحقه بلا ضريبة'}
+            {!st.consignor.documents_complete && st.consignor.missing_documents.length > 0 && (
+              <span className="text-amber-700"> · مستندات ناقصة: {st.consignor.missing_documents.join('، ')}</span>
+            )}
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center mb-4">
+            <Stat label="الرصيد الافتتاحي" value={st.opening_balance} />
+            <Stat label="المستحق للفترة" value={t.due} />
+            <Stat label="المدفوع" value={t.paid} />
+            <Stat label="الرصيد الختامي" value={st.closing_balance} highlight />
           </div>
-          <div className="max-h-56 overflow-auto border rounded-lg">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-gray-600 mb-3">
+            <span>مباع: <b>{t.qty_sold}</b> · مرتجع: <b>{t.qty_returned_by_customers}</b></span>
+            <span>المبيعات قبل الضريبة: <b>{n2(t.retail_net)}</b></span>
+            <span>للمورّد: <b>{n2(t.supplier_net)}</b> + ضريبة <b>{n2(t.supplier_vat)}</b></span>
+            <span>هامش المتجر: <b>{n2(t.shop_margin)}</b></span>
+          </div>
+          <div className="max-h-64 overflow-auto border rounded-lg">
             <table className="w-full text-sm">
-              <thead><tr className="text-gray-500 border-b sticky top-0 bg-white">
-                <th className="py-2 text-right px-2">التاريخ</th><th className="text-right">النوع</th><th className="text-right px-2">المبلغ</th>
+              <thead><tr className="text-gray-500 border-b sticky top-0 bg-white text-xs">
+                <th className="py-2 text-right px-2">التاريخ</th><th className="text-right">النوع</th><th className="text-right">المستند</th>
+                <th className="text-right">الصنف</th><th className="text-right">الكمية</th><th className="text-right">للمورّد</th>
+                <th className="text-right">ضريبة</th><th className="text-right px-2">المبلغ</th>
               </tr></thead>
               <tbody>
                 {st.entries.map((e) => (
-                  <tr key={e.id} className="border-b last:border-0">
-                    <td className="py-2 px-2">{e.created_at ? new Date(e.created_at).toLocaleDateString('ar') : '—'}</td>
-                    <td>{e.type === 'accrual' ? 'استحقاق بيع' : 'دفعة'}</td>
-                    <td className={`px-2 ${e.amount < 0 ? 'text-red-600' : 'text-green-600'}`}>{e.amount.toFixed(2)}</td>
+                  <tr key={e.id} className={`border-b last:border-0 ${ENTRY_TONE[e.type] || ''}`}>
+                    <td className="py-2 px-2 whitespace-nowrap">{e.date || '—'}</td>
+                    <td className="whitespace-nowrap">{e.type_label}</td>
+                    <td className="font-mono text-xs" dir="ltr">{e.document || '—'}</td>
+                    <td className="text-xs">{e.product_name || e.doc_type_label || e.note || ''}</td>
+                    <td dir="ltr" className="text-right">{e.qty ?? ''}</td>
+                    <td>{e.supplier_net == null ? '' : n2(e.supplier_net)}</td>
+                    <td>{e.supplier_vat == null ? '' : n2(e.supplier_vat)}</td>
+                    <td className="px-2 font-medium" dir="ltr">{n2(e.amount)}</td>
                   </tr>
                 ))}
-                {st.entries.length === 0 && <tr><td colSpan="3" className="text-center text-gray-400 py-4">لا حركات.</td></tr>}
+                {st.entries.length === 0 && <tr><td colSpan="8" className="text-center text-gray-400 py-4">لا حركات في هذه الفترة.</td></tr>}
               </tbody>
             </table>
           </div>
-          <div className="flex items-end gap-2 mt-4 pt-3 border-t">
-            <div className="flex-1">
-              <label className="text-sm text-gray-600">تسجيل دفعة</label>
-              <input type="number" step="any" value={amount} onChange={(e) => setAmount(e.target.value)}
-                placeholder="المبلغ" dir="ltr"
-                className="w-full mt-1 px-3 py-2 rounded-lg border border-gray-300 outline-none focus:ring-2 focus:ring-bayan-green text-right" />
+          {st.stock.length > 0 && (
+            <details className="mt-3">
+              <summary className="text-sm text-gray-700 cursor-pointer">حركة المخزون للأصناف ({st.stock.length})</summary>
+              <div className="overflow-auto border rounded-lg mt-2 max-h-48">
+                <table className="w-full text-xs">
+                  <thead><tr className="text-gray-500 border-b bg-white">
+                    <th className="py-1.5 text-right px-2">الصنف</th><th className="text-right">التسعير</th><th>مستلم</th><th>مباع</th>
+                    <th>مرتجع عملاء</th><th>أُعيد للمورّد</th><th>المتبقي</th>
+                  </tr></thead>
+                  <tbody>
+                    {st.stock.map((r) => (
+                      <tr key={r.id} className="border-b last:border-0 text-center">
+                        <td className="py-1.5 px-2 text-right">{r.product_name}</td>
+                        <td className="text-right">{r.pricing_model === 'fixed' ? `ثابت ${n2(r.supplier_price)}` : `نسبة ${r.commission_percent}%`}</td>
+                        <td>{r.received_in_period}</td><td>{r.sold_in_period}</td><td>{r.customer_returns_in_period}</td>
+                        <td>{r.returned_to_supplier_in_period}</td><td className="font-bold">{r.qty_remaining}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+          <div className="mt-4 pt-3 border-t space-y-2">
+            <p className="text-sm font-medium text-gray-700 flex items-center gap-1"><HiOutlineCash /> تسجيل دفعة للمورّد</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <input type="number" step="any" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })}
+                placeholder="المبلغ" dir="ltr" className="px-3 py-2 rounded-lg border border-gray-300 text-right text-sm" />
+              <select value={pay.doc_type} onChange={(e) => setPay({ ...pay, doc_type: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm">
+                <option value="">مستند المورّد…</option>
+                {(st.payout_doc_types || []).map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
+              </select>
+              <input value={pay.doc_number} onChange={(e) => setPay({ ...pay, doc_number: e.target.value })}
+                placeholder="رقم المستند" dir="ltr" className="px-3 py-2 rounded-lg border border-gray-300 text-sm" />
+              <input type="date" value={pay.doc_date} onChange={(e) => setPay({ ...pay, doc_date: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-gray-300 text-sm" />
             </div>
-            <button onClick={payout} className="bg-bayan-green hover:bg-bayan-dark text-white px-5 py-2 rounded-lg flex items-center gap-1">
-              <HiOutlineCash /> دفع
-            </button>
+            <div className="flex gap-2">
+              <input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })}
+                placeholder="ملاحظة (اختياري)" className="flex-1 px-3 py-2 rounded-lg border border-gray-300 text-sm" />
+              <button onClick={payout} className="bg-bayan-green hover:bg-bayan-dark text-white px-5 py-2 rounded-lg flex items-center gap-1 text-sm">
+                <HiOutlineCash /> تسجيل
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -391,10 +661,10 @@ function StatementModal({ consignorId, onClose, onPaid }) {
 
 
 // ---- small shared UI ----
-function Modal({ title, children, onClose, wide }) {
+function Modal({ title, children, onClose, wide, xwide }) {
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-40" onClick={onClose}>
-      <div className={`bg-white rounded-2xl shadow-xl w-full ${wide ? 'max-w-xl' : 'max-w-md'} p-6 max-h-[85vh] overflow-auto`} onClick={(e) => e.stopPropagation()}>
+      <div className={`bg-white rounded-2xl shadow-xl w-full ${xwide ? 'max-w-4xl' : wide ? 'max-w-xl' : 'max-w-md'} p-6 max-h-[88vh] overflow-auto`} onClick={(e) => e.stopPropagation()}>
         <h2 className="text-lg font-bold text-gray-800 mb-4">{title}</h2>
         {children}
       </div>
@@ -408,6 +678,14 @@ function Field({ label, value, onChange, ltr }) {
       <input value={value} onChange={(e) => onChange(e.target.value)} dir={ltr ? 'ltr' : undefined}
         className={`w-full mt-1 px-3 py-2 rounded-lg border border-gray-300 outline-none focus:ring-2 focus:ring-bayan-green ${ltr ? 'text-left' : ''}`} />
     </div>
+  );
+}
+function Select({ value, onChange, children }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)}
+      className="w-full mt-1 px-3 py-2 rounded-lg border border-gray-300 outline-none focus:ring-2 focus:ring-bayan-green bg-white">
+      {children}
+    </select>
   );
 }
 function SaveRow({ onClose, onSave, label }) {

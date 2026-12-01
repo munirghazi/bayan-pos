@@ -181,7 +181,7 @@ export default function PurchaseOrders() {
           <div className="space-y-2">
             <div className="grid grid-cols-12 gap-2 text-xs text-gray-500 px-1">
               <span className="col-span-5">المنتج</span><span className="col-span-2">الكمية</span>
-              <span className="col-span-2">الوحدة</span><span className="col-span-2">التكلفة</span><span></span>
+              <span className="col-span-2">الوحدة</span><span className="col-span-2">التكلفة قبل الضريبة</span><span></span>
             </div>
             {form.lines.map((ln, i) => (
               <div key={i} className="grid grid-cols-12 gap-2 items-center">
@@ -206,7 +206,12 @@ export default function PurchaseOrders() {
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t">
-            <span className="font-bold text-gray-800">الإجمالي: {formTotal.toFixed(2)} ر.س</span>
+            <span className="font-bold text-gray-800">
+              الإجمالي: {formTotal.toFixed(2)} ر.س
+              {selectedSupplier && (selectedSupplier.vat_registered
+                ? <span className="font-normal text-sm text-gray-600"> + ضريبة 15% = {(formTotal * 1.15).toFixed(2)} ر.س</span>
+                : <span className="font-normal text-xs text-gray-500"> (المورّد غير مسجل ضريبياً — لا تُضاف ضريبة)</span>)}
+            </span>
             <button onClick={createPO} className="bg-bayan-green hover:bg-bayan-dark text-white px-6 py-2 rounded-lg transition-all">حفظ كمسودّة</button>
           </div>
         </div>
@@ -233,7 +238,7 @@ export default function PurchaseOrders() {
                       <span className="text-gray-500 text-sm">— {po.supplier_name}</span>
                     </div>
                     <div className="flex items-center gap-3">
-                      <span className="text-gray-600 text-sm">{po.total.toFixed(2)} ر.س</span>
+                      <span className="text-gray-600 text-sm">{Number(po.grand_total ?? po.total).toFixed(2)} ر.س</span>
                       {(po.status === 'approved' || po.status === 'receiving') && can('receiving') && (
                         <button onClick={(e) => { e.stopPropagation(); setExpanded(po.id); openReceive(po); }}
                           className="bg-bayan-green hover:bg-bayan-dark text-white px-3 py-1 rounded text-xs whitespace-nowrap">استلام</button>
@@ -248,7 +253,7 @@ export default function PurchaseOrders() {
                         <thead>
                           <tr className="text-gray-500 border-b">
                             <th className="py-2 font-medium">المنتج</th><th className="py-2 font-medium">الكمية</th>
-                            <th className="py-2 font-medium">الوحدة</th><th className="py-2 font-medium">التكلفة</th>
+                            <th className="py-2 font-medium">الوحدة</th><th className="py-2 font-medium">التكلفة قبل الضريبة</th>
                             <th className="py-2 font-medium">الإجمالي</th>
                           </tr>
                         </thead>
@@ -264,6 +269,11 @@ export default function PurchaseOrders() {
                           ))}
                         </tbody>
                       </table>
+                      <div className="text-sm text-gray-700 mb-3 flex flex-wrap gap-x-6 gap-y-1">
+                        <span>المجموع قبل الضريبة: <b>{Number(po.total).toFixed(2)}</b></span>
+                        <span>الضريبة {po.supplier_vat_registered ? '15%' : '(المورّد غير مسجل)'}: <b>{Number(po.vat_amount || 0).toFixed(2)}</b></span>
+                        <span>الإجمالي: <b>{Number(po.grand_total ?? po.total).toFixed(2)}</b> ر.س</span>
+                      </div>
                       {po.notes && <p className="text-sm text-gray-500 mb-3">ملاحظات: {po.notes}</p>}
                       <div className="flex flex-wrap gap-2">
                         {po.status === 'draft' && (
