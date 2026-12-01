@@ -157,11 +157,15 @@ def set_phase2(db: Session, enabled: bool) -> dict:
 
 def status(db: Session) -> dict:
     row = db.execute(text("SELECT zatca_phase2, zatca_phase2_since FROM tenant_settings LIMIT 1")).first()
-    counts = dict(db.execute(text("SELECT status, count(*) FROM zatca_documents GROUP BY status")).all())
+    counts = dict(db.execute(text("SELECT status, count(*) FROM zatca_documents "
+                                  "WHERE environment <> 'sandbox' GROUP BY status")).all())
+    sandbox = dict(db.execute(text("SELECT status, count(*) FROM zatca_documents "
+                                   "WHERE environment = 'sandbox' GROUP BY status")).all())
     unlinked = db.execute(text("""
         SELECT r.id, r.name FROM registers r
         LEFT JOIN zatca_egs e ON e.register_id = r.id AND e.status = 'active'
         WHERE r.is_active AND e.id IS NULL ORDER BY r.id""")).mappings().all()
     return {"enabled": bool(row and row[0]), "since": row[1].isoformat() if row and row[1] else None,
             "documents": {k: int(v) for k, v in counts.items()},
+            "sandbox_documents": {k: int(v) for k, v in sandbox.items()},
             "registers_not_linked": [dict(r) for r in unlinked]}

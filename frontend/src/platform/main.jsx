@@ -10,6 +10,7 @@ import Layout from './Layout';
 import Tenants from './Tenants';
 import NewTenant from './NewTenant';
 import TenantPage from './TenantPage';
+import Zatca from './Zatca';
 import Audit from './Audit';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
@@ -22,6 +23,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/tenants/new" element={<NewTenant />} />
           <Route path="/tenants/:id" element={<TenantPage />} />
           <Route path="/audit" element={<Audit />} />
+          <Route path="/zatca" element={<Zatca />} />
         </Route>
         <Route path="*" element={<Navigate to="/tenants" replace />} />
       </Routes>

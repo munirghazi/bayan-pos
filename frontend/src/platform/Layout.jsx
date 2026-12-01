@@ -35,6 +35,7 @@ export default function Layout() {
           </div>
           <nav className="flex items-center gap-1">
             <NavLink to="/tenants" className={link}><HiOutlineOfficeBuilding />المنشآت</NavLink>
+            <NavLink to="/zatca" className={link}><HiOutlineShieldCheck /><span className="whitespace-nowrap">فاتورة</span></NavLink>
             <NavLink to="/audit" className={link}><HiOutlineClipboardList /><span className="whitespace-nowrap">السجل</span></NavLink>
           </nav>
           <div className="mr-auto flex items-center gap-3 text-sm">

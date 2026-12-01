@@ -602,3 +602,42 @@ def audit_log(action: str | None = None, tenant: str | None = None, limit: int =
     if tenant:
         q = q.filter(PlatformAuditLog.tenant_slug == tenant)
     return [_audit_out(a) for a in q.order_by(PlatformAuditLog.id.desc()).limit(max(1, min(limit, 1000)))]
+
+
+# =================================================================== ZATCA Phase 2 (release 2l)
+
+@router.get("/zatca")
+def zatca_overview(admin: PlatformAdmin = Depends(pa.require_platform_admin),
+                   db: Session = Depends(pa.get_platform_db)):
+    """Per tenant: Phase 2 switch, EGS units, unreported / overdue / rejected documents."""
+    import zatca_reporting as zr
+    out = []
+    for t in db.query(Tenant).order_by(Tenant.id).all():
+        _pin(db, t.id)
+        st = db.execute(text("SELECT zatca_phase2, zatca_phase2_since FROM tenant_settings LIMIT 1")).first()
+        units = db.execute(text("""
+            SELECT e.status, e.environment, e.cert_expires_at, r.name AS register_name
+            FROM zatca_egs e JOIN registers r ON r.id = e.register_id ORDER BY e.cert_expires_at""")).mappings().all()
+        if not units and not (st and st[0]):
+            continue
+        active = [u for u in units if u["status"] == "active"]
+        by_env: dict[str, int] = {}
+        for u in active:
+            by_env[u["environment"]] = by_env.get(u["environment"], 0) + 1
+        real = [u for u in active if u["environment"] != "sandbox" and u["cert_expires_at"]]
+        counts = dict(db.execute(text("SELECT status, count(*) FROM zatca_documents "
+                                      "WHERE environment <> 'sandbox' GROUP BY status")).all())
+        last = db.execute(text("SELECT max(reported_at) FROM zatca_documents "
+                               "WHERE environment <> 'sandbox'")).scalar()
+        out.append({
+            "id": t.id, "slug": t.slug, "name": t.name, "is_active": bool(t.is_active),
+            "phase2": bool(st and st[0]), "since": st[1].isoformat() if st and st[1] else None,
+            "units": {"active": len(active), "total": len(units), "by_environment": by_env,
+                      "next_expiry": real[0]["cert_expires_at"].isoformat() if real else None,
+                      "next_expiry_register": real[0]["register_name"] if real else None},
+            "documents": {k: int(v) for k, v in counts.items()},
+            "last_reported_at": last.isoformat() if last else None,
+            "alerts": zr.alerts(db),
+        })
+    _pin(db, None)
+    return out

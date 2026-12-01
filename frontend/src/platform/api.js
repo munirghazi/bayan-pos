@@ -47,4 +47,5 @@ export const platformAPI = {
   deleteTenant: (id, confirm_slug) => api.delete(`/tenants/${id}`, { data: { confirm_slug } }),
   activity: (id) => api.get(`/tenants/${id}/activity`),
   audit: (params) => api.get('/audit', { params }),
+  zatca: () => api.get('/zatca'),
 };

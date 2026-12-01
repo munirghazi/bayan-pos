@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { fmtDate, fmtTime } from '../utils/datetime';
 import { reportsAPI } from '../services/api';
 import { SarIcon } from '../components/SarIcon';
+import ZatcaAlertBanner from '../components/ZatcaAlertBanner';
 import {
   HiOutlineCash,
   HiOutlineShoppingCart,
@@ -81,6 +82,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
+      <ZatcaAlertBanner />
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-gray-800">لوحة التحكم</h1>

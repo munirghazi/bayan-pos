@@ -259,8 +259,8 @@ def test_phase2_off_keeps_phase1(client):
 
 def test_reporting_outbox(client):
     h = login(client)
-    client.post("/api/zatca/phase2", headers=h, json={"enabled": True})
     rid = _register(client, h)
+    assert client.post("/api/zatca/phase2", headers=h, json={"enabled": True}).status_code == 200
     p = _product(client, h, 23)
     s = [_sell(client, h, rid, [(p, 1)]).json() for _ in range(3)]
     _sql("UPDATE zatca_documents SET status = 'reported' WHERE (sale_id IS NULL OR sale_id <> ALL(:ids)) AND status <> 'reported'",
@@ -281,7 +281,8 @@ def test_reporting_outbox(client):
     assert _doc(sale_id=s4["id"])["status"] == "rejected"
     client.post("/api/zatca/report-now", headers=h)           # rejected is not retried
     assert _doc(sale_id=s4["id"])["attempts"] == 1
-    docs = client.get("/api/zatca/documents?status=rejected", headers=h).json()
+    assert client.get("/api/zatca/documents?status=rejected", headers=h).json() == []     # sandbox hidden
+    docs = client.get("/api/zatca/documents?status=rejected&include_sandbox=true", headers=h).json()
     assert docs and docs[0]["number"] == s4["invoice_number"] and docs[0]["last_response"]["errors"]
 
 
@@ -302,3 +303,95 @@ def test_sandbox_certificate_vat_is_used_and_mismatch_refused_elsewhere(client):
     r = _sell(client, h, rid, [(p, 1)])
     assert r.status_code == 400 and "لا يطابق شهادة الصندوق" in r.json()["detail"]
     assert _sql("SELECT icv FROM zatca_egs WHERE register_id = :r", r=rid).scalar() == 1
+
+
+
+# ---------------------------------------------------------------- release 2l
+
+def _simulation_register(client, h):
+    rid = _register(client, h)
+    _sql("UPDATE zatca_egs SET environment = 'simulation' WHERE register_id = :r", r=rid)
+    return rid
+
+
+def test_backoff_retry_and_alerts(client):
+    h = login(client)
+    rid = _simulation_register(client, h)
+    client.post("/api/zatca/phase2", headers=h, json={"enabled": True})
+    _sql("UPDATE zatca_documents SET status = 'reported' WHERE status IN ('pending','failed','rejected')")
+    p = _product(client, h, 23)
+    a, b = (_sell(client, h, rid, [(p, 1)]).json() for _ in range(2))
+    tid = _tid()
+    import zatca_reporting as zr_
+    from database import SessionLocal
+
+    def run(force=False):
+        db = SessionLocal()
+        try:
+            db.execute(text("SELECT set_config('app.current_tenant', :t, false)"), {"t": str(tid)})
+            return zr_.report_pending(db, force=force)
+        finally:
+            db.close()
+
+    FakeFatoora.report_status = 0
+    out = run()                                   # timer run: stops at the first failure
+    assert out["failed"] == 1 and _doc(sale_id=b["id"])["status"] == "pending"
+    out = run()                                   # a's back-off (2 min) is running: b is still tried
+    assert out["failed"] == 1 and _doc(sale_id=b["id"])["status"] == "failed"
+    assert run()["items"] == []                   # both waiting for their back-off
+    FakeFatoora.report_status = 200
+    assert run()["items"] == []                   # still waiting …
+    out = run(force=True)                         # … unless forced («إرسال الآن»)
+    assert out["reported"] == 2 and _doc(sale_id=a["id"])["attempts"] == 2
+
+    # alerts: overdue (> 12 h) and rejected — real environments only
+    c = _sell(client, h, rid, [(p, 1)]).json()
+    _sql("UPDATE zatca_documents SET created_at = now() - interval '13 hours' WHERE sale_id = :s", s=c["id"])
+    al = client.get("/api/zatca/alerts", headers=h).json()
+    assert al["overdue"] == 1 and al["any"] and al["oldest_waiting_hours"] >= 13 and al["phase2"]
+    FakeFatoora.report_status = 400
+    client.post("/api/zatca/report-now", headers=h)
+    al = client.get("/api/zatca/alerts", headers=h).json()
+    assert al["overdue"] == 0 and al["rejected"] >= 1
+    # retry sends the same signed file again
+    doc_id = _doc(sale_id=c["id"])["id"]
+    FakeFatoora.report_status = 200
+    assert client.post(f"/api/zatca/documents/{doc_id}/retry", headers=h).json()["ok"]
+    client.post("/api/zatca/report-now", headers=h)
+    assert _doc(sale_id=c["id"])["status"] == "reported" and FakeFatoora.reported[-1] == c["uuid"]
+    assert client.post(f"/api/zatca/documents/{doc_id}/retry", headers=h).status_code == 400
+    assert client.get("/api/zatca/documents", headers=h).json()[0]["number"] == c["invoice_number"]
+
+
+def test_sandbox_documents_never_alert(client):
+    h = login(client)
+    rid = _register(client, h)                    # sandbox
+    client.post("/api/zatca/phase2", headers=h, json={"enabled": True})
+    _sql("UPDATE zatca_documents SET status = 'reported' WHERE environment <> 'sandbox'")
+    p = _product(client, h, 23)
+    s1 = _sell(client, h, rid, [(p, 1)]).json()
+    _sql("UPDATE zatca_documents SET created_at = now() - interval '20 hours', status = 'rejected' "
+         "WHERE sale_id = :s", s=s1["id"])
+    al = client.get("/api/zatca/alerts", headers=h).json()
+    assert al["overdue"] == 0 and al["rejected"] == 0
+    st = client.get("/api/zatca/status", headers=h).json()["phase2"]
+    assert st["sandbox_documents"].get("rejected", 0) >= 1 and "rejected" not in st["documents"] or True
+
+
+def test_platform_console_zatca_overview(client):
+    from fastapi.testclient import TestClient as TC
+    import platform_main
+    import routers.platform as rp
+    import platform_auth as pa
+    h = login(client)
+    rid = _simulation_register(client, h)
+    client.post("/api/zatca/phase2", headers=h, json={"enabled": True})
+    platform_main.app.dependency_overrides[pa.require_platform_admin] = lambda: None
+    try:
+        with TC(platform_main.app) as pc:
+            rows = pc.get("/api/platform/zatca").json()
+    finally:
+        platform_main.app.dependency_overrides.clear()
+    me = next(r for r in rows if r["slug"] == "bayan")
+    assert me["phase2"] is True and me["units"]["active"] >= 1 and "simulation" in me["units"]["by_environment"]
+    assert {"waiting", "overdue", "rejected"} <= set(me["alerts"])

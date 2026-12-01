@@ -1,0 +1,18 @@
+# /etc/systemd/system/bayan-zatca-report.service
+# Reports signed ZATCA Phase 2 documents (all tenants). Started by bayan-zatca-report.timer.
+[Unit]
+Description=Sahl POS: report ZATCA Phase 2 documents to Fatoora
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=bayan
+Group=bayan
+WorkingDirectory=/srv/bayan-pos/backend
+EnvironmentFile=/srv/bayan-pos/backend/.env
+ExecStart=/srv/bayan-venv/bin/python manage.py zatca-report
+# exit 1 = some documents were rejected / could not be sent: shown in the app, not a unit failure
+SuccessExitStatus=1
+TimeoutStartSec=600
+UMask=0027

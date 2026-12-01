@@ -80,14 +80,32 @@ def set_phase2(body: Phase2Request, db: Session = Depends(get_db), user: User = 
 
 
 @router.get("/documents")
-def documents(status: str | None = None, limit: int = 100, db: Session = Depends(get_db),
-              _: User = Depends(require_admin)):
-    return zr.recent(db, min(max(limit, 1), 500), status)
+def documents(status: str | None = None, limit: int = 100, include_sandbox: bool = False,
+              db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    return zr.recent(db, min(max(limit, 1), 500), status, include_sandbox)
+
+
+@router.get("/alerts")
+def alerts(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    out = zr.alerts(db)
+    out["phase2"] = zi.phase2_enabled(db)
+    return out
+
+
+@router.post("/documents/{doc_id}/retry")
+def retry_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    r = zr.retry(db, doc_id)
+    if not r["ok"]:
+        raise HTTPException(status_code=404 if r["reason"] == "not_found" else 400,
+                            detail="المستند غير موجود" if r["reason"] == "not_found"
+                            else "يمكن إعادة إرسال المستندات المرفوضة أو المتعذرة فقط")
+    tenant_audit(db, user, "zatca.retry", target=f"zatca_document:{doc_id}")
+    return r
 
 
 @router.post("/report-now")
 def report_now(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    out = zr.report_pending(db, limit=200)
+    out = zr.report_pending(db, limit=200, force=True)
     tenant_audit(db, user, "zatca.report_now",
                  detail=f"reported {out['reported']}, warning {out['warning']}, "
                         f"rejected {out['rejected']}, failed {out['failed']}")

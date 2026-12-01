@@ -186,7 +186,7 @@ def cmd_zatca_report(db, args):
         if not n:
             continue
         sent += n
-        out = zr.report_pending(db, limit=args.limit)
+        out = zr.report_pending(db, limit=args.limit, force=args.force)
         print(f"{t.slug}: reported {out['reported']}, warning {out['warning']}, "
               f"rejected {out['rejected']}, failed {out['failed']}")
         for it in out["items"]:
@@ -330,6 +330,7 @@ def main():
                          help="Report signed Phase 2 documents to ZATCA (every tenant, or one)")
     zr_.add_argument("--tenant", help="tenant slug (default: all tenants with pending documents)")
     zr_.add_argument("--limit", type=int, default=500, help="max documents per tenant per run")
+    zr_.add_argument("--force", action="store_true", help="also retry failed documents still in their back-off wait")
 
     args = parser.parse_args()
     if args.command == "zatca-selftest":           # no database needed

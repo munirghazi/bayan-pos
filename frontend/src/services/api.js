@@ -260,8 +260,10 @@ export const zatcaAPI = {
   onboard: (registerId, data) => api.post(`/zatca/registers/${registerId}/onboard`, data),
   reset: (registerId) => api.post(`/zatca/registers/${registerId}/reset`),
   setPhase2: (enabled) => api.post('/zatca/phase2', { enabled }),
-  documents: (status) => api.get('/zatca/documents', { params: { status: status || undefined, limit: 50 } }),
+  documents: (status, includeSandbox) => api.get('/zatca/documents', { params: { status: status || undefined, limit: 50, include_sandbox: includeSandbox || undefined } }),
   reportNow: () => api.post('/zatca/report-now'),
+  retry: (id) => api.post(`/zatca/documents/${id}/retry`),
+  alerts: () => api.get('/zatca/alerts'),
 };
 
 export function apiError(err, fallback = 'حدث خطأ') {

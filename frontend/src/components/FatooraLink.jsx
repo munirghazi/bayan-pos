@@ -158,6 +158,12 @@ function OnboardModal({ reg, environments, onClose, onDone }) {
   );
 }
 
+function mergeCounts(a = {}, b = {}) {
+  const out = { ...a };
+  Object.entries(b || {}).forEach(([k, v]) => { out[k] = (out[k] || 0) + v; });
+  return out;
+}
+
 const DOC_STATUS = {
   pending: { label: 'بانتظار الإرسال', tone: 'amber' },
   reported: { label: 'تم الإبلاغ', tone: 'green' },
@@ -171,13 +177,28 @@ function Phase2Card({ data, reload }) {
   const [busy, setBusy] = useState(false);
   const [docs, setDocs] = useState([]);
   const [sending, setSending] = useState(false);
+  const [withSandbox, setWithSandbox] = useState(false);
+  const [alerts, setAlerts] = useState(null);
   const active = data.registers.filter((r) => r.unit?.status === 'active');
   const testEnv = active.filter((r) => r.unit.environment !== 'production');
-  const counts = p2.documents || {};
+  const counts = (withSandbox ? mergeCounts(p2.documents, p2.sandbox_documents) : p2.documents) || {};
+  const sandboxTotal = Object.values(p2.sandbox_documents || {}).reduce((a, b) => a + b, 0);
   const waiting = (counts.pending || 0) + (counts.failed || 0);
 
-  const loadDocs = () => zatcaAPI.documents().then(({ data }) => setDocs(data)).catch(() => {});
-  useEffect(() => { loadDocs(); }, [p2.enabled]);
+  const loadDocs = () => {
+    zatcaAPI.documents(null, withSandbox).then(({ data }) => setDocs(data)).catch(() => {});
+    zatcaAPI.alerts().then(({ data }) => setAlerts(data)).catch(() => {});
+  };
+  useEffect(() => { loadDocs(); }, [p2.enabled, withSandbox]);
+
+  const retry = async (d) => {
+    if (!window.confirm(`إعادة إرسال ${d.number} كما هو (نفس الملف الموقّع)؟ استخدمها فقط إذا كان سبب الرفض من جهة المنصة وتمت معالجته.`)) return;
+    try {
+      await zatcaAPI.retry(d.id);
+      toast.success('أُعيد المستند إلى قائمة الإرسال');
+      reload(); loadDocs();
+    } catch (e) { toast.error(apiError(e, 'تعذر')); }
+  };
 
   const toggle = async () => {
     const on = !p2.enabled;
@@ -235,7 +256,17 @@ function Phase2Card({ data, reload }) {
         </p>
       )}
 
-      {(p2.enabled || docs.length > 0) && (
+      {alerts?.any && (
+        <div className="text-sm text-red-800 bg-red-50 border border-red-100 rounded-xl p-3 space-y-1">
+          {alerts.overdue > 0 && <p>⚠ {alerts.overdue} مستند لم يُبلَّغ منذ أكثر من 12 ساعة (أقدمها منذ {alerts.oldest_waiting_hours} ساعة). المهلة النظامية 24 ساعة — اضغط «إرسال الآن» وإن تكرر الفشل تواصل مع الدعم.</p>}
+          {alerts.rejected > 0 && <p>⚠ {alerts.rejected} مستند مرفوض من المنصة — راجع «ملاحظات الهيئة» وعالج السبب (عادة: إشعار دائن ثم فاتورة صحيحة).</p>}
+          {(alerts.expiring_certificates || []).map((c) => (
+            <p key={c.register}>⚠ شهادة «{c.register}» تنتهي في {fmtDate(c.expires_at)} — جدّدها برمز OTP جديد.</p>
+          ))}
+        </div>
+      )}
+
+      {(p2.enabled || docs.length > 0 || sandboxTotal > 0) && (
         <div className="pt-3 border-t space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-2 text-sm">
@@ -246,7 +277,15 @@ function Phase2Card({ data, reload }) {
             <Button size="sm" variant="secondary" icon={<HiOutlineRefresh />} loading={sending} onClick={sendNow}
               disabled={!waiting}>إرسال الآن ({waiting})</Button>
           </div>
-          <p className="text-xs text-gray-500">يجب إبلاغ الهيئة بالفواتير المبسطة خلال 24 ساعة من إصدارها. الإرسال التلقائي الدوري يأتي في التحديث القادم؛ حتى ذلك الحين اضغط «إرسال الآن» يومياً.</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-gray-500">تُرسَل المستندات تلقائياً كل 5 دقائق، ويُعاد المتعذر منها بفواصل متزايدة (حتى ساعة). المهلة النظامية للفواتير المبسطة 24 ساعة. «إرسال الآن» يرسل فوراً.</p>
+            {sandboxTotal > 0 && (
+              <label className="text-xs text-gray-500 flex items-center gap-1">
+                <input type="checkbox" checked={withSandbox} onChange={(e) => setWithSandbox(e.target.checked)} />
+                عرض مستندات بيئة المطورين ({sandboxTotal})
+              </label>
+            )}
+          </div>
           {docs.length > 0 && (
             <div className="overflow-x-auto border rounded-xl max-h-72">
               <table className="w-full text-xs">
@@ -258,6 +297,7 @@ function Phase2Card({ data, reload }) {
                     <th className="text-right px-3 py-2 font-medium">المبلغ</th>
                     <th className="text-right px-3 py-2 font-medium">الحالة</th>
                     <th className="text-right px-3 py-2 font-medium">ملاحظات الهيئة</th>
+                    <th className="px-3 py-2" />
                   </tr>
                 </thead>
                 <tbody>
@@ -272,7 +312,13 @@ function Phase2Card({ data, reload }) {
                         <td className="px-3 py-2 font-mono">{d.icv}</td>
                         <td className="px-3 py-2">{Number(d.total).toFixed(2)}</td>
                         <td className="px-3 py-2"><Badge tone={st.tone}>{st.label}</Badge></td>
-                        <td className="px-3 py-2 text-gray-500 max-w-xs" dir="ltr">{msgs.join(' | ') || d.last_response?.body || ''}</td>
+                        <td className="px-3 py-2 text-gray-500 max-w-xs" dir="ltr">{msgs.join(' | ') || d.last_response?.body || d.last_response?.error || ''}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {d.environment === 'sandbox' && <span className="text-[10px] text-gray-400 ml-1">تجريبي</span>}
+                          {['rejected', 'failed'].includes(d.status) && (
+                            <button onClick={() => retry(d)} className="text-xs text-bayan-green hover:underline">إعادة الإرسال</button>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
