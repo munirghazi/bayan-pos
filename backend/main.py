@@ -196,13 +196,20 @@ if os.path.isdir(FRONTEND_BUILD):
         path = request.url.path
         if (exc.status_code == 404 and request.method == "GET"
                 and not path.startswith("/api") and not path.startswith("/uploads")):
+            # A missing build file (e.g. an old /assets/main-<hash>.js after a deploy)
+            # must be a real 404 — answering it with index.html makes the browser
+            # reject the "script" and the page stays white.
+            if path.startswith("/assets/"):
+                return JSONResponse({"detail": "Not Found"}, status_code=404)
             candidate = os.path.join(FRONTEND_BUILD, path.lstrip("/"))
             # the platform console page is served only by platform_main (admin subdomain)
             if path not in ("", "/") and os.path.isfile(candidate) and not path.startswith("/platform"):
                 return FileResponse(candidate)
             index = os.path.join(FRONTEND_BUILD, "index.html")
             if os.path.isfile(index):
-                return FileResponse(index)
+                # never cached: after every deploy the browser must fetch the page that
+                # names the NEW asset files (hashed assets themselves may be cached)
+                return FileResponse(index, headers={"Cache-Control": "no-cache, must-revalidate"})
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
                             headers=getattr(exc, "headers", None))
 
