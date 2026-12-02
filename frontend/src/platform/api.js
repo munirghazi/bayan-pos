@@ -44,6 +44,7 @@ export const platformAPI = {
   suspend: (id, reason) => api.post(`/tenants/${id}/suspend`, { reason }),
   activate: (id) => api.post(`/tenants/${id}/activate`),
   resetPassword: (id, uid) => api.post(`/tenants/${id}/users/${uid}/reset-password`),
+  unlockUser: (id, uid) => api.post(`/tenants/${id}/users/${uid}/unlock`),
   deleteTenant: (id, confirm_slug) => api.delete(`/tenants/${id}`, { data: { confirm_slug } }),
   activity: (id) => api.get(`/tenants/${id}/activity`),
   audit: (params) => api.get('/audit', { params }),

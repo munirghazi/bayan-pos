@@ -155,6 +155,10 @@ function UsersTab({ t, onChanged }) {
     try { const r = await platformAPI.resetPassword(t.id, u.id); setShown(r.data); onChanged(); }
     catch (e) { toast.error(errMsg(e)); }
   };
+  const unlock = async (u) => {
+    try { await platformAPI.unlockUser(t.id, u.id); toast.success(`تم فك قفل «${u.username}»`); onChanged(); }
+    catch (e) { toast.error(errMsg(e)); }
+  };
   return (
     <Card padded={false} className="max-w-4xl">
       <table className="w-full text-sm">
@@ -170,9 +174,13 @@ function UsersTab({ t, onChanged }) {
               <td className="px-3 py-3"><div className="flex flex-wrap gap-1">
                 {u.is_active ? <Badge tone="green">نشط</Badge> : <Badge tone="gray">معطل</Badge>}
                 {u.must_change_password && <Badge tone="amber">بانتظار تغيير كلمة المرور</Badge>}
-                {u.locked && <Badge tone="red">مقفل مؤقتاً</Badge>}
+                {u.locked && <Badge tone="red">مقفل مؤقتاً{u.locked_until ? ` حتى ${new Date(u.locked_until).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })}` : ''}</Badge>}
+                {!u.locked && u.failed_attempts > 0 && <Badge tone="amber">محاولات خاطئة: {u.failed_attempts}</Badge>}
               </div></td>
-              <td className="px-3 py-3 text-left"><Button size="sm" variant="outline" onClick={() => reset(u)}>إعادة تعيين كلمة المرور</Button></td>
+              <td className="px-3 py-3 text-left whitespace-nowrap">
+                {(u.locked || u.failed_attempts > 0) && <Button size="sm" variant="outline" className="ml-2" onClick={() => unlock(u)}>فك القفل</Button>}
+                <Button size="sm" variant="outline" onClick={() => reset(u)}>إعادة تعيين كلمة المرور</Button>
+              </td>
             </tr>
           ))}
         </tbody>

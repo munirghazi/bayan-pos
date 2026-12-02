@@ -415,11 +415,20 @@ def tenant_detail(tid: int, admin: PlatformAdmin = Depends(pa.require_platform_a
     users = [{"id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role,
               "is_active": bool(u.is_active), "must_change_password": bool(u.must_change_password)}
              for u in db.query(User).order_by(User.id).all()]
-    locked = {r.username for r in db.execute(text(
-        "SELECT username FROM login_attempts WHERE tenant_slug=:s AND locked_until > now()"),
-        {"s": t.slug})}
+    # locked_until is a naive UTC timestamp (auth.py writes datetime.utcnow()): compare in UTC,
+    # whatever the database's TimeZone is; slug/username as typed at the login screen.
+    attempts = {}
+    for r in db.execute(text(
+            "SELECT lower(username) AS u, max(failed_count) AS n, "
+            "bool_or(locked_until > (now() AT TIME ZONE 'UTC')) AS locked, max(locked_until) AS until "
+            "FROM login_attempts WHERE lower(tenant_slug) = lower(:s) GROUP BY lower(username)"),
+            {"s": t.slug}).mappings():
+        attempts[r["u"]] = r
     for u in users:
-        u["locked"] = u["username"] in locked
+        a = attempts.get(u["username"].lower())
+        u["locked"] = bool(a and a["locked"])
+        u["failed_attempts"] = int(a["n"]) if a else 0
+        u["locked_until"] = (a["until"].isoformat() + "Z") if a and a["locked"] and a["until"] else None
     branches = []
     for loc in db.query(Location).order_by(Location.id).all():
         branches.append({"id": loc.id, "code": loc.code, "name": loc.name, "is_active": bool(loc.is_active),
@@ -517,13 +526,34 @@ def reset_user_password(tid: int, uid: int, request: Request,
     u.is_active = True
     u.tokens_valid_after = _now()             # the user's open sessions end
     db.execute(text("UPDATE login_attempts SET failed_count=0, locked_until=NULL "
-                    "WHERE tenant_slug=:s AND username=:u"), {"s": t.slug, "u": u.username})
+                    "WHERE lower(tenant_slug)=lower(:s) AND lower(username)=lower(:u)"),
+               {"s": t.slug, "u": u.username})
     username = u.username
     pa.audit(db, request, "user_password_reset", admin=admin, tenant=t, target=username,
              detail={"role": u.role})
     db.commit()
     _pin(db, None)
     return {"username": username, "temp_password": temp}
+
+
+@router.post("/tenants/{tid}/users/{uid}/unlock")
+def unlock_user(tid: int, uid: int, request: Request,
+                admin: PlatformAdmin = Depends(pa.require_platform_admin),
+                db: Session = Depends(pa.get_platform_db)):
+    """Clear the failed-login lock without touching the password."""
+    t = _get_tenant(db, tid)
+    _pin(db, tid)
+    u = db.query(User).filter(User.id == uid).first()
+    if u is None:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    username = u.username
+    db.execute(text("UPDATE login_attempts SET failed_count=0, locked_until=NULL "
+                    "WHERE lower(tenant_slug)=lower(:s) AND lower(username)=lower(:u)"),
+               {"s": t.slug, "u": username})
+    pa.audit(db, request, "user_unlocked", admin=admin, tenant=t, target=username)
+    db.commit()
+    _pin(db, None)
+    return {"username": username, "unlocked": True}
 
 
 class DeleteIn(BaseModel):

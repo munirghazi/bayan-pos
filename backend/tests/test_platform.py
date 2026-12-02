@@ -228,6 +228,23 @@ def test_reset_password_replaces_old_one(plat, tenant_app):
     assert tenant_login(tenant_app, "charity-two", "admin2", second).status_code == 200
 
 
+def test_console_shows_and_clears_a_login_lock(plat, tenant_app):
+    sign_in(plat)
+    tid = _tid(plat, "charity-two")
+    uid = plat.get(f"/api/platform/tenants/{tid}").json()["users"][0]["id"]
+    pw = plat.post(f"/api/platform/tenants/{tid}/users/{uid}/reset-password", headers=H).json()["temp_password"]
+    for _ in range(5):
+        tenant_login(tenant_app, "charity-two", "admin2", "wrong-password-1")
+    assert tenant_login(tenant_app, "charity-two", "admin2", pw).status_code == 429
+    u = plat.get(f"/api/platform/tenants/{tid}").json()["users"][0]
+    assert u["locked"] is True and u["failed_attempts"] == 5 and u["locked_until"]
+    # unlock keeps the password
+    assert plat.post(f"/api/platform/tenants/{tid}/users/{uid}/unlock", headers=H).json()["unlocked"]
+    u = plat.get(f"/api/platform/tenants/{tid}").json()["users"][0]
+    assert u["locked"] is False and u["failed_attempts"] == 0
+    assert tenant_login(tenant_app, "charity-two", "admin2", pw).status_code == 200
+
+
 def test_delete_rules(plat, monkeypatch):
     sign_in(plat)
     tid = _tid(plat, "charity-two")
@@ -283,3 +300,4 @@ def test_password_change_needs_totp_and_ends_session(plat):
             action="set-password", username=ADMIN, full_name=None, password=ADMIN_PW))
     finally:
         db.close()
+
