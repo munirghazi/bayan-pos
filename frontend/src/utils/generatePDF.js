@@ -66,7 +66,9 @@ export async function generatePDFBlob(element, filename = 'invoice') {
     const slot = element.querySelector('[data-qr-slot]');
     const qrValue = slot && slot.getAttribute('data-qr');
     if (slot && qrValue) {
-      const qrUrl = await QRCode.toDataURL(qrValue, { margin: 1, width: 512 });
+      // same symbol as the receipt (error correction L, quiet zone 3), whole pixels per module
+      const n = QRCode.create(qrValue, { errorCorrectionLevel: 'L' }).modules.size + 6;
+      const qrUrl = await QRCode.toDataURL(qrValue, { errorCorrectionLevel: 'L', margin: 3, width: n * 8 });
       const elRect = element.getBoundingClientRect();
       const r = slot.getBoundingClientRect();
       const scale = pdfWidth / elRect.width;           // mm per px

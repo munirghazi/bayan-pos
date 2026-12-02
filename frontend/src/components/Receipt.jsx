@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useState } from 'react';
+import { forwardRef, useEffect, useState, useMemo } from 'react';
 import QRCode from 'qrcode';
 import { SarIcon } from './SarIcon';
 import { getZATCASettings } from '../utils/zatca';
@@ -33,12 +33,21 @@ const Receipt = forwardRef(({ sale, type = 'sale', donation = null, creditNote =
   const isTax = type !== 'donation' && !!(doc && doc.is_tax_invoice);
   const qrData = isTax ? doc?.qr_data : null;
 
-  const [qrImg, setQrImg] = useState('');
-  useEffect(() => {
-    if (!qrData) { setQrImg(''); return; }
-    QRCode.toDataURL(qrData, { margin: 1, width: 320 })
-      .then(setQrImg)
-      .catch(() => setQrImg(''));
+  // The QR is drawn as a vector (one path, black squares) so the thermal printer prints every
+  // module sharply. Error correction L keeps the dense Phase 2 QR (~750 chars) at ~93 modules;
+  // it is sized to ~0.6 mm per module (≈5 printer dots at 203 dpi), max 62 mm of the 72 mm paper.
+  const qr = useMemo(() => {
+    if (!qrData) return null;
+    try {
+      const m = QRCode.create(qrData, { errorCorrectionLevel: 'L' }).modules;
+      const n = m.size, quiet = 3;
+      let d = '';
+      for (let r = 0; r < n; r += 1) {
+        for (let c = 0; c < n; c += 1) if (m.get(r, c)) d += `M${c + quiet} ${r + quiet}h1v1h-1z`;
+      }
+      const total = n + 2 * quiet;
+      return { d, total, mm: Math.min(62, Math.max(32, Math.round(total * 0.6))) };
+    } catch (e) { return null; }
   }, [qrData]);
 
   if (!doc) return null;
@@ -244,8 +253,14 @@ const Receipt = forwardRef(({ sale, type = 'sale', donation = null, creditNote =
 
           {qrData && (
             <div className="text-center mt-4 pt-3 border-t border-dashed border-gray-300">
-              <div data-qr-slot data-qr={qrData} style={{ display: 'inline-block', background: '#fff', padding: '8px' }}>
-                {qrImg && <img src={qrImg} alt="ZATCA QR" width={150} height={150} style={{ display: 'block' }} />}
+              <div data-qr-slot data-qr={qrData} style={{ display: 'inline-block', background: '#fff', lineHeight: 0 }}>
+                {qr && (
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${qr.total} ${qr.total}`}
+                    shapeRendering="crispEdges" role="img" aria-label="ZATCA QR"
+                    style={{ width: `${qr.mm}mm`, height: `${qr.mm}mm`, maxWidth: '100%', display: 'block', background: '#fff' }}>
+                    <path d={qr.d} fill="#000" />
+                  </svg>
+                )}
               </div>
             </div>
           )}
