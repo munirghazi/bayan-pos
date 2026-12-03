@@ -24,7 +24,7 @@ import {
 const paymentMethodAr = { cash: 'نقدي', card: 'شبكة', transfer: 'تحويل', mixed: 'متعدد' };
 const riyadhToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });
 
-export default function Reports() {
+export default function Reports({ embedded = false }) {
   const caps = getCapabilities();
   const donationsOn = !!caps.donations_enabled;
   const salesOn = caps.sales_enabled !== false;
@@ -260,8 +260,12 @@ export default function Reports() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-800">التقارير</h1>
-          <p className="text-gray-500 mt-1">عرض وتصدير تقارير المبيعات والتبرعات</p>
+          {embedded
+            ? <p className="text-gray-500">سجل الفواتير والإشعارات الدائنة والتبرعات، مع إعادة الطباعة</p>
+            : <>
+              <h1 className="text-2xl font-bold text-gray-800">التقارير</h1>
+              <p className="text-gray-500 mt-1">عرض وتصدير تقارير المبيعات والتبرعات</p>
+            </>}
         </div>
         <div className="flex gap-2">
           <button

@@ -186,7 +186,7 @@ def prepare_sale(db, request: SaleCreate, user, exclude_draft_id: int | None = N
         base_qty = item.quantity if product.is_kit else to_base_qty(db, product, item.quantity, sell_uom_id)
         sale_items.append({"product": product, "quantity": item.quantity, "uom_id": sell_uom_id,
                            "price": product.price, "is_tax_exempt": product.is_tax_exempt,
-                           "consignment_item": None})
+                           "consignment_item": None, "line_cost": _line_cost(db, product, base_qty)})
         explode_to_leaves(db, product, base_qty, leaf_demand)
 
     for leaf_id, need in leaf_demand.items():
@@ -208,6 +208,18 @@ def prepare_sale(db, request: SaleCreate, user, exclude_draft_id: int | None = N
     priced, totals = inv.price_lines(sale_items, seller)
     return {"location_id": location_id, "register_id": register_id, "seller": seller,
             "priced": priced, "totals": totals, "leaf_demand": leaf_demand}
+
+
+def _line_cost(db, product, base_qty) -> float:
+    """Cost of selling `base_qty` (base units) of an owned product at today's moving-average
+    cost; a bundle costs the sum of its components."""
+    if not product.is_kit:
+        return round(float(base_qty) * float(product.cost_price or 0), 3)
+    total = 0.0
+    for leaf_id, need in explode_to_leaves(db, product, base_qty, {}).items():
+        leaf = db.query(Product).filter(Product.id == leaf_id).first()
+        total += float(need) * float(leaf.cost_price or 0) if leaf else 0.0
+    return round(total, 3)
 
 
 def request_payments(request: SaleCreate, total: Decimal) -> list[pay.PaymentIn]:
@@ -274,6 +286,15 @@ def issue_sale(db, request: SaleCreate, user, exclude_draft_id: int | None = Non
 
     for item_data in priced:
         ci = item_data.get("consignment_item")
+        due = None
+        if ci:
+            due = cc.due_for_sale(
+                pricing_model=ci.pricing_model or cc.PERCENT,
+                commission_percent=ci.commission_percent or 0, supplier_price=ci.supplier_price,
+                qty=item_data["quantity"], line_total=item_data["line_total"],
+                line_vat=item_data["line_vat"],
+                supplier_vat_registered=_consignor_vat_registered(db, ci.consignor_id))
+        # the row is immutable once flushed: its cost is set here, on insert
         db.add(SaleItem(
             sale_id=sale.id, product_id=item_data["product"].id,
             product_name=item_data["product"].name, quantity=item_data["quantity"],
@@ -281,15 +302,10 @@ def issue_sale(db, request: SaleCreate, user, exclude_draft_id: int | None = Non
             is_tax_exempt=item_data["is_tax_exempt"], vat_rate=item_data["vat_rate"],
             line_total=item_data["line_total"], line_vat=item_data["line_vat"],
             consignment_item_id=(ci.id if ci else None),
+            line_cost=(float(due["supplier_net"]) if ci else item_data.get("line_cost")),
         ))
         if ci:
             ci.qty_remaining = round(float(ci.qty_remaining) - float(item_data["quantity"]), 3)
-            due = cc.due_for_sale(
-                pricing_model=ci.pricing_model or cc.PERCENT,
-                commission_percent=ci.commission_percent or 0, supplier_price=ci.supplier_price,
-                qty=item_data["quantity"], line_total=item_data["line_total"],
-                line_vat=item_data["line_vat"],
-                supplier_vat_registered=_consignor_vat_registered(db, ci.consignor_id))
             db.add(ConsignmentLedger(
                 consignor_id=ci.consignor_id, entry_type="accrual", sale_id=sale.id,
                 consignment_item_id=ci.id, amount=float(due["amount"]),

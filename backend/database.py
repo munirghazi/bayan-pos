@@ -298,6 +298,7 @@ class SaleItem(Base):
     line_total = Column(_MONEY, nullable=False)           # incl. VAT
     line_vat = Column(_MONEY, nullable=False, default=0)
     consignment_item_id = Column(Integer, ForeignKey("consignment_items.id"), nullable=True)
+    line_cost = Column(Numeric(14, 3, asdecimal=False), nullable=True)   # cost at issue (2n)
 
     sale = relationship("Sale", back_populates="items")
     product = relationship("Product", back_populates="sale_items")
@@ -592,6 +593,7 @@ class ReturnItem(Base):
     line_total = Column(_MONEY, nullable=False)
     line_vat = Column(_MONEY, nullable=False, default=0)
     consignment_item_id = Column(Integer, ForeignKey("consignment_items.id"), nullable=True)
+    line_cost = Column(Numeric(14, 3, asdecimal=False), nullable=True)   # cost reversed (2n)
 
     return_ref = relationship("Return", back_populates="items")
     product = relationship("Product")
@@ -832,6 +834,30 @@ class ConsignmentLedger(Base):
     doc_number = Column(String(60), nullable=True)
     doc_date = Column(Date, nullable=True)
     created_at = Column(DateTime, server_default=text("now()"))
+
+
+class ReportSchedule(Base):
+    """A report e-mailed on a schedule (release 2n)."""
+    __tablename__ = "report_schedules"
+    id = Column(Integer, primary_key=True)
+    tenant_id = _tenant_col()
+    name = Column(String(120), nullable=False)
+    report_key = Column(String(40), nullable=False)
+    params = Column(JSONB, nullable=False, default=dict)
+    period = Column(String(20), nullable=False, default="yesterday")
+    frequency = Column(String(10), nullable=False)             # daily | weekly | monthly
+    weekday = Column(Integer, nullable=True)                   # 0 = Monday … 6 = Sunday
+    month_day = Column(Integer, nullable=True)                 # 1..28
+    send_hour = Column(Integer, nullable=False, default=7)     # Riyadh hour
+    formats = Column(String(10), nullable=False, default="pdf")  # pdf | xlsx | both
+    recipients = Column(JSONB, nullable=False, default=list)
+    is_active = Column(Boolean, nullable=False, default=True)
+    next_run_at = Column(DateTime(timezone=True), nullable=True)
+    last_run_at = Column(DateTime(timezone=True), nullable=True)
+    last_status = Column(String(10), nullable=True)            # sent | failed | skipped
+    last_error = Column(Text, nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=text("now()"))
 
 
 def get_db(request: Request):

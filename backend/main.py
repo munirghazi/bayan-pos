@@ -30,7 +30,7 @@ def _record_metric(status_code: int, dur_ms: float):
     if dur_ms >= _SLOW_MS:
         _METRICS["slow_requests"] += 1
 from database import SessionLocal, Tenant, TenantSettings, User, ensure_default_branch, ensure_default_uom, engine
-from routers import auth, products, sales, donations, reports, locations, customers, returns, delivery, suppliers, uom, stock, purchase_orders, goods_receipts, privacy, consignment, payment_proofs, drafts, zatca as zatca_router, settings as settings_router
+from routers import auth, products, sales, donations, reports, locations, customers, returns, delivery, suppliers, uom, stock, purchase_orders, goods_receipts, privacy, consignment, payment_proofs, drafts, zatca as zatca_router, settings as settings_router, report_center
 
 
 def bootstrap():
@@ -162,6 +162,7 @@ app.include_router(auth.router, prefix="/api/auth", tags=["المصادقة"])
 app.include_router(products.router, prefix="/api/products", tags=["المنتجات"])
 app.include_router(sales.router, prefix="/api/sales", tags=["المبيعات"])
 app.include_router(donations.router, prefix="/api/donations", tags=["التبرعات"])
+app.include_router(report_center.router, prefix="/api/reports/center", tags=["مركز التقارير"])
 app.include_router(reports.router, prefix="/api/reports", tags=["التقارير"])
 app.include_router(locations.router, prefix="/api/locations", tags=["الفروع"])
 app.include_router(locations.registers_router, prefix="/api/registers", tags=["الصناديق"])

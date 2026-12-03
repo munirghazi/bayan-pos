@@ -25,7 +25,7 @@ export const PAGE_PERMS = {
   '/consignment': ['consignment'],
   '/donations': ['donate', 'void_donations', 'reports'],
   '/returns': ['returns'],
-  '/reports': ['reports'],
+  '/reports': ['reports', 'reports_sales', 'reports_inventory', 'reports_finance'],
   '/branches': ['branches'],
   '/register-closing': ['register_close'],
   '/suppliers': ['suppliers', 'purchasing'],
@@ -45,7 +45,7 @@ export function canOpen(path) {
 
 /** First page this user may open (the home page when they can't see reports). */
 export function homePath() {
-  for (const p of ['/', '/pos', '/products', '/inventory', '/purchase-orders', '/suppliers', '/returns', '/register-closing']) {
+  for (const p of ['/', '/pos', '/products', '/inventory', '/purchase-orders', '/suppliers', '/returns', '/register-closing', '/reports']) {
     if (canOpen(p)) return p;
   }
   return '/change-password';

@@ -15,7 +15,7 @@ import POS from './pages/POS';
 import Products from './pages/Products';
 import Catalog from './pages/Catalog';
 import Donations from './pages/Donations';
-import Reports from './pages/Reports';
+import ReportCenter from './pages/ReportCenter';
 import Settings from './pages/Settings';
 import Privacy from './pages/Privacy';
 import Consignment from './pages/Consignment';
@@ -129,7 +129,7 @@ export default function App() {
           <Route path="/pos" element={<RequirePerm path="/pos"><POS /></RequirePerm>} />
           <Route path="/products" element={<RequirePerm path="/products"><Catalog /></RequirePerm>} />
           <Route path="/donations" element={<RequireCap flag="donations_enabled"><RequirePerm path="/donations"><Donations /></RequirePerm></RequireCap>} />
-          <Route path="/reports" element={<RequirePerm path="/reports"><Reports /></RequirePerm>} />
+          <Route path="/reports" element={<RequirePerm path="/reports"><ReportCenter /></RequirePerm>} />
           <Route path="/branches" element={<RequirePerm path="/branches"><Branches /></RequirePerm>} />
           <Route path="/register-closing" element={<RequirePerm path="/register-closing"><RegisterClosing /></RequirePerm>} />
           <Route path="/returns" element={<RequirePerm path="/returns"><Returns /></RequirePerm>} />

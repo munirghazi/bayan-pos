@@ -82,6 +82,20 @@ export const donationsAPI = {
   void: (id, reason) => api.post(`/donations/${id}/void`, { reason }),
 };
 
+// ===================== Reports centre (2n) =====================
+export const reportCenterAPI = {
+  catalog: () => api.get('/reports/center/catalog'),
+  options: () => api.get('/reports/center/options'),
+  run: (key, params) => api.get(`/reports/center/run/${key}`, { params }),
+  exportFile: (key, params, format) =>
+    api.get(`/reports/center/export/${key}`, { params: { ...params, format }, responseType: 'blob' }),
+  schedules: () => api.get('/reports/center/schedules'),
+  createSchedule: (data) => api.post('/reports/center/schedules', data),
+  updateSchedule: (id, data) => api.put(`/reports/center/schedules/${id}`, data),
+  deleteSchedule: (id) => api.delete(`/reports/center/schedules/${id}`),
+  sendNow: (id) => api.post(`/reports/center/schedules/${id}/send-now`),
+};
+
 // ===================== Reports =====================
 export const reportsAPI = {
   getDashboard: () => api.get('/reports/dashboard'),

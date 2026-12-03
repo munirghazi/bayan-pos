@@ -45,12 +45,12 @@ def _returned_map(db: Session, sale_id: int) -> dict[int, int]:
     return {pid: float(q) for pid, q in rows}
 
 
-def _reverse_consignment(db: Session, sale: Sale, ret: Return, ln: dict) -> None:
+def _reverse_consignment(db: Session, sale: Sale, ret: Return, ln: dict):
     """Customer returned a consigned item: back onto its lot, and the supplier's due for
     it is reversed (pro rata to what was accrued at sale time)."""
     ci = db.query(ConsignmentItem).filter(ConsignmentItem.id == ln["consignment_item_id"]).first()
     if ci is None:
-        return
+        return None
     ci.qty_remaining = round(float(ci.qty_remaining or 0) + float(ln["quantity"]), 3)
     if ci.status == "returned":
         ci.status = "active"
@@ -58,7 +58,7 @@ def _reverse_consignment(db: Session, sale: Sale, ret: Return, ln: dict) -> None
            .filter(ConsignmentLedger.sale_id == sale.id, ConsignmentLedger.entry_type == "accrual",
                    ConsignmentLedger.consignment_item_id == ci.id).first())
     if acc is None or acc.qty is None:        # sold before release 2j: no breakdown to reverse
-        return
+        return None
     prev = db.query(ConsignmentLedger).filter(ConsignmentLedger.accrual_id == acc.id).all()
     already = {k: -sum(float(getattr(p, k) or 0) for p in prev)
                for k in ("qty", "retail_gross", "retail_net", "supplier_net", "supplier_vat")}
@@ -70,6 +70,7 @@ def _reverse_consignment(db: Session, sale: Sale, ret: Return, ln: dict) -> None
         retail_net=float(rev["retail_net"]), supplier_net=float(rev["supplier_net"]),
         supplier_vat=float(rev["supplier_vat"]), vat_registered=acc.vat_registered,
         note=f"مرتجع عميل {float(ln['quantity']):g} × {ln['name']} — {ret.credit_note_number}"))
+    return rev
 
 
 def _format_return(r: Return) -> dict:
@@ -220,7 +221,10 @@ def create_return(req: ReturnCreate, db: Session = Depends(get_db),
             # A consigned lot goes back to the LOT (below), never into the shop's own stock.
             base_qty = it.quantity if product.is_kit else to_base_qty(db, product, it.quantity, si.uom_id)
             explode_to_leaves(db, product, base_qty, leaf_restock)
-        validated.append({"product_id": it.product_id, "quantity": it.quantity,
+        cost = None
+        if si.line_cost is not None and float(si.quantity or 0):
+            cost = round(float(si.line_cost) * float(it.quantity) / float(si.quantity), 3)
+        validated.append({"product_id": it.product_id, "quantity": it.quantity, "line_cost": cost,
                           "price": si.price, "vat_rate": inv.d(si.vat_rate or 0),
                           "name": si.product_name or (product.name if product else None),
                           "consignment_item_id": si.consignment_item_id})
@@ -278,12 +282,15 @@ def create_return(req: ReturnCreate, db: Session = Depends(get_db),
     db.flush()
 
     for ln in lines:
+        cost = ln.get("line_cost")
+        if ln.get("consignment_item_id"):
+            rev = _reverse_consignment(db, sale, ret, ln)
+            if rev is not None:                  # the supplier's due reversed = the cost reversed
+                cost = -float(rev["supplier_net"])
         db.add(ReturnItem(return_id=ret.id, product_id=ln["product_id"], product_name=ln["name"],
                           quantity=ln["quantity"], price=ln["price"], vat_rate=ln["vat_rate"],
                           line_total=ln["line_total"], line_vat=ln["line_vat"],
-                          consignment_item_id=ln.get("consignment_item_id")))
-        if ln.get("consignment_item_id"):
-            _reverse_consignment(db, sale, ret, ln)
+                          consignment_item_id=ln.get("consignment_item_id"), line_cost=cost))
     if z is not None:
         zi.record_document(db, z, return_id=ret.id)
     inv.commit_allocation(db, alloc, doc_hash)

@@ -15,6 +15,8 @@ Run from the backend/ folder with the venv active and .env present:
              company sole_establishment online_store freelancer other
       (identity is platform-controlled: the tenant's admin cannot change it)
 
+  python manage.py send-reports [--tenant <slug>]   # e-mail scheduled reports that are due (timer)
+
   Platform console admins (Release 2b — NOT tenant users):
   python manage.py platform-admin list
   python manage.py platform-admin create <username> "<full name>"   # asks for the password
@@ -199,6 +201,31 @@ def cmd_zatca_report(db, args):
     return 1 if bad else 0
 
 
+def cmd_send_reports(db, args):
+    """E-mail every due scheduled report, tenant by tenant (RLS pinned per tenant)."""
+    import report_schedules as rs
+    tenants = db.query(Tenant).filter(Tenant.is_active == True).order_by(Tenant.id).all()  # noqa: E712
+    if args.tenant:
+        tenants = [t for t in tenants if t.slug == args.tenant]
+    sent = failed = 0
+    for t in tenants:
+        _pin(db, t.id)
+        n = db.execute(text("SELECT count(*) FROM report_schedules WHERE is_active AND next_run_at <= now()")).scalar()
+        if not n:
+            continue
+        for r in rs.run_due(db, repin=lambda tid=t.id: _pin(db, tid)):
+            if r["sent"]:
+                sent += 1
+                print(f"{t.slug}: sent «{r['name']}»")
+            else:
+                failed += 1
+                print(f"{t.slug}: NOT sent «{r['name']}»: {r['error']}")
+    _pin(db, 0)
+    if not sent and not failed:
+        print("nothing to send: no scheduled report is due")
+    return 1 if failed else 0
+
+
 def cmd_platform_admin(db, args):
     import getpass
     from datetime import datetime, timezone
@@ -332,6 +359,9 @@ def main():
     zr_.add_argument("--limit", type=int, default=500, help="max documents per tenant per run")
     zr_.add_argument("--force", action="store_true", help="also retry failed documents still in their back-off wait")
 
+    sr_ = sub.add_parser("send-reports", help="E-mail the scheduled reports that are due (every tenant, or one)")
+    sr_.add_argument("--tenant", help="tenant slug (default: all active tenants)")
+
     args = parser.parse_args()
     if args.command == "zatca-selftest":           # no database needed
         from zatca import selftest
@@ -355,6 +385,8 @@ def main():
             return cmd_platform_admin(db, args)
         elif args.command == "zatca-report":
             return cmd_zatca_report(db, args)
+        elif args.command == "send-reports":
+            return cmd_send_reports(db, args)
     finally:
         db.close()
 

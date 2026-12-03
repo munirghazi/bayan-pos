@@ -1,0 +1,18 @@
+# /etc/systemd/system/bayan-send-reports.service
+# E-mails the scheduled reports that are due (all tenants). Started by bayan-send-reports.timer.
+[Unit]
+Description=Sahl POS: e-mail scheduled reports
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=bayan
+Group=bayan
+WorkingDirectory=/srv/bayan-pos/backend
+EnvironmentFile=/srv/bayan-pos/backend/.env
+ExecStart=/srv/bayan-venv/bin/python manage.py send-reports
+# exit 1 = some reports could not be sent: shown on the schedule in the app, not a unit failure
+SuccessExitStatus=1
+TimeoutStartSec=900
+UMask=0027
