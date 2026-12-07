@@ -261,7 +261,11 @@ export default function Reports({ embedded = false }) {
       <div className="flex items-center justify-between">
         <div>
           {embedded
-            ? <p className="text-gray-500">سجل الفواتير والإشعارات الدائنة والتبرعات، مع إعادة الطباعة</p>
+            ? <p className="text-gray-500">
+                {salesOn && donationsOn ? 'سجل الفواتير والإشعارات الدائنة والتبرعات، مع إعادة الطباعة'
+                  : donationsOn ? 'سجل إيصالات التبرع، مع إعادة الطباعة'
+                  : 'سجل الفواتير والإشعارات الدائنة، مع إعادة الطباعة'}
+              </p>
             : <>
               <h1 className="text-2xl font-bold text-gray-800">التقارير</h1>
               <p className="text-gray-500 mt-1">عرض وتصدير تقارير المبيعات والتبرعات</p>

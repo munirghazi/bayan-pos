@@ -7,6 +7,7 @@ import {
 } from 'react-icons/hi';
 import { reportCenterAPI, apiError } from '../services/api';
 import { can } from '../utils/perms';
+import { getCapabilities } from '../utils/posSettings';
 import { Button, Card, Field, Input, Select, Badge, Spinner, PageHeader, EmptyState, Modal, Tabs, SwitchRow } from '../components/ui';
 import ReportsLog from './Reports';
 
@@ -72,6 +73,10 @@ export default function ReportCenter() {
   const [scheduleFor, setScheduleFor] = useState(null);   // {report_key, params} | schedule row
   const [schedVersion, setSchedVersion] = useState(0);
   const canLog = can('reports');
+  const caps = getCapabilities();
+  const salesOn = caps.sales_enabled !== false;
+  const donationsOn = !!caps.donations_enabled;
+  const logLabel = salesOn && donationsOn ? 'الفواتير والتبرعات' : donationsOn ? 'سجل التبرعات' : 'سجل الفواتير';
 
   useEffect(() => {
     reportCenterAPI.catalog()
@@ -96,7 +101,7 @@ export default function ReportCenter() {
 
   const tabs = [
     ...catalog.categories.map((c) => ({ value: c.key, label: c.label, icon: CAT_ICONS[c.key] })),
-    ...(canLog ? [{ value: 'log', label: 'الفواتير والتبرعات', icon: <HiOutlineDocumentText /> }] : []),
+    ...(canLog ? [{ value: 'log', label: logLabel, icon: <HiOutlineDocumentText /> }] : []),
     ...(catalog.categories.length ? [{ value: 'schedules', label: 'التقارير المجدولة', icon: <HiOutlineClock /> }] : []),
   ];
   const cat = catalog.categories.find((c) => c.key === tab);
