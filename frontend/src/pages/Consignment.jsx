@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { consignmentAPI, productsAPI, suppliersAPI, apiError } from '../services/api';
 import { SarIcon } from '../components/SarIcon';
 import toast from 'react-hot-toast';
-import { HiOutlineArchive, HiOutlinePlus, HiOutlineTrash, HiOutlineDocumentText, HiOutlineCash, HiOutlinePrinter, HiOutlineCog, HiOutlinePencil, HiOutlineDocumentDownload, HiOutlineUpload } from 'react-icons/hi';
+import { HiOutlineArchive, HiOutlinePlus, HiOutlineTrash, HiOutlineDocumentText, HiOutlineCash, HiOutlinePrinter, HiOutlineCog, HiOutlinePencil, HiOutlineDocumentDownload, HiOutlineUpload, HiOutlineRefresh } from 'react-icons/hi';
 import { downloadReportPDF, money, neg, ltr } from '../utils/reportPDF';
 import PrintLabelsModal from '../components/PrintLabelsModal';
 import { Button, EmptyState } from '../components/ui';
@@ -25,6 +25,8 @@ export default function Consignment({ embedded = false }) {
   const [showConsignor, setShowConsignor] = useState(false);
   const [editConsignor, setEditConsignor] = useState(null);
   const [showImport, setShowImport] = useState(false);
+  const [showPrices, setShowPrices] = useState(false);
+  const [priceLot, setPriceLot] = useState(null);
   const [showIntake, setShowIntake] = useState(false);
   const [statementFor, setStatementFor] = useState(null);
   const [printItems, setPrintItems] = useState(null);
@@ -80,6 +82,7 @@ export default function Consignment({ embedded = false }) {
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" icon={<HiOutlinePlus />} onClick={() => setShowConsignor(true)}>مورّد أمانات جديد</Button>
           <Button variant="secondary" size="sm" icon={<HiOutlineUpload />} onClick={() => setShowImport(true)}>استيراد من أودو</Button>
+          <Button variant="secondary" size="sm" icon={<HiOutlineRefresh />} onClick={() => setShowPrices(true)}>تحديث الأسعار من أودو</Button>
           <Button variant="primary" size="sm" icon={<HiOutlineArchive />} onClick={() => setShowIntake(true)}>استلام أمانة</Button>
         </div>
       </div>
@@ -187,6 +190,8 @@ export default function Consignment({ embedded = false }) {
                     <div className="flex items-center gap-1">
                       <button onClick={() => setPrintItems([{ name: lot.product_name, barcode: lot.barcode, price: lot.unit_price, qty: Math.max(1, Math.round(lot.qty_remaining || 1)) }])}
                         className="w-9 h-9 flex items-center justify-center text-gray-600 hover:bg-gray-100 rounded-lg" title="طباعة ملصق"><HiOutlinePrinter /></button>
+                      <button onClick={() => setPriceLot(lot)}
+                        className="w-9 h-9 flex items-center justify-center text-gray-600 hover:bg-gray-100 rounded-lg" title="تعديل سعر البيع"><HiOutlinePencil /></button>
                       <button onClick={() => returnLot(lot)}
                         className="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-3 py-2 rounded-lg">إرجاع للمودِع</button>
                     </div>
@@ -214,6 +219,13 @@ export default function Consignment({ embedded = false }) {
       {showImport && (
         <ImportModal consignors={consignors} onClose={() => { setShowImport(false); load(); }}
           onPrint={(rows) => setPrintItems(rows)} />
+      )}
+      {priceLot && (
+        <PriceModal lot={priceLot} onClose={() => setPriceLot(null)}
+          onSaved={() => { setPriceLot(null); load(); }} onPrint={(rows) => setPrintItems(rows)} />
+      )}
+      {showPrices && (
+        <OdooPricesModal onClose={() => { setShowPrices(false); load(); }} onPrint={(rows) => setPrintItems(rows)} />
       )}
       {statementFor && (
         <StatementModal consignorId={statementFor} onClose={() => setStatementFor(null)}
@@ -894,6 +906,208 @@ function ImportModal({ consignors, onClose, onPrint }) {
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-gray-600">جاهز: <b>{ok.length}</b> من {rows.length} — الباقي يُتجاوز.</p>
             <Button onClick={doImport} loading={busy} disabled={!ok.length}>استيراد {ok.length} صنف</Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ---- 2o: selling-price changes ----
+const SOURCE_LABEL = { manual: 'يدوي', odoo: 'من أودو' };
+function PriceModal({ lot, onClose, onSaved, onPrint }) {
+  const fixed = lot.pricing_model === 'fixed';
+  const [price, setPrice] = useState(String(lot.unit_price));
+  const [sp, setSp] = useState(fixed ? String(lot.supplier_price ?? '') : '');
+  const [note, setNote] = useState('');
+  const [hist, setHist] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { consignmentAPI.priceHistory(lot.id).then(({ data }) => setHist(data)).catch(() => {}); }, [lot.id]);
+  const p = parseFloat(price);
+  const net = p > 0 ? p / 1.15 : 0;
+  const supplierNet = fixed ? parseFloat(sp) : net * (1 - (lot.commission_percent || 0) / 100);
+  const save = async () => {
+    if (!(p > 0)) { toast.error('أدخل سعر بيع صحيحاً'); return; }
+    setBusy(true);
+    try {
+      const { data } = await consignmentAPI.changePrice(lot.id, {
+        unit_price: p, supplier_price: fixed && sp !== '' ? parseFloat(sp) : null, note: note || null });
+      if (!data.changed) toast('لم يتغير شيء');
+      else {
+        toast.success('حُفظ السعر الجديد');
+        if (data.warning) toast.error(data.warning, { duration: 6000 });
+        if (window.confirm('طباعة ملصقات بالسعر الجديد؟')) {
+          onPrint([{ name: lot.product_name, barcode: lot.barcode, price: p, qty: Math.max(1, Math.round(lot.qty_remaining || 1)) }]);
+        }
+      }
+      onSaved();
+    } catch (e) { toast.error(apiError(e, 'تعذر الحفظ')); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`تعديل سعر البيع — ${lot.product_name}`} onClose={onClose} wide>
+      <p className="text-xs text-gray-500">
+        يُطبَّق على الكمية المتبقية ({lot.qty_remaining}) فقط. الفواتير السابقة ومستحقات المورّد المسجلة لا تتغير.
+      </p>
+      <Field label="سعر البيع الجديد (شامل الضريبة)" value={price} onChange={setPrice} ltr />
+      {fixed && <Field label="سعر المورّد للوحدة (قبل الضريبة)" value={sp} onChange={setSp} ltr />}
+      <Field label="ملاحظة (اختياري)" value={note} onChange={setNote} />
+      {p > 0 && (
+        <div className="mt-3 text-sm bg-gray-50 rounded-lg p-3 space-y-1">
+          <div>قبل الضريبة: <b>{n2(net)}</b></div>
+          <div>للمورّد عن الوحدة: <b>{n2(supplierNet)}</b>
+            {!fixed && <span className="text-xs text-gray-500"> (نسبة المتجر {lot.commission_percent}%، يتبع السعر الجديد)</span>}</div>
+          <div className={net - supplierNet <= 0 ? 'text-red-600 font-bold' : ''}>هامش المتجر عن الوحدة: <b>{n2(net - supplierNet)}</b></div>
+        </div>
+      )}
+      {hist.length > 0 && (
+        <div className="mt-4">
+          <p className="text-sm font-bold text-gray-700 mb-1">سجل التغييرات</p>
+          <table className="w-full text-xs">
+            <thead><tr className="text-gray-500 border-b"><th className="text-right py-1">التاريخ</th><th className="text-right">من</th>
+              <th className="text-right">السعر</th><th className="text-right">المصدر</th><th className="text-right">بواسطة</th></tr></thead>
+            <tbody>{hist.map((h, i) => (
+              <tr key={i} className="border-b last:border-0">
+                <td className="py-1" dir="ltr">{h.at ? new Date(h.at).toLocaleString('en-GB', { timeZone: 'Asia/Riyadh' }) : ''}</td>
+                <td>{n2(h.old_price)}</td><td className="font-bold">{n2(h.new_price)}</td>
+                <td>{SOURCE_LABEL[h.source] || h.source}</td><td>{h.by || '—'}</td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+      )}
+      <div className="flex gap-2 mt-5">
+        <button onClick={save} disabled={busy} className="flex-1 bg-bayan-green hover:bg-bayan-dark text-white py-2 rounded-lg text-sm disabled:opacity-60">حفظ السعر</button>
+        <button onClick={onClose} className="px-5 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm">إلغاء</button>
+      </div>
+    </Modal>
+  );
+}
+
+function OdooPricesModal({ onClose, onPrint }) {
+  const [file, setFile] = useState(null);
+  const [opt, setOpt] = useState({ price_includes_vat: false, update_supplier_price: false, supplier_price_source: 'cost' });
+  const [pv, setPv] = useState(null);
+  const [sel, setSel] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+
+  const load = async (f, o, mapping) => {
+    setBusy(true);
+    try {
+      const { data } = await consignmentAPI.pricesPreview(f, o, mapping);
+      setPv(data);
+      setSel(Object.fromEntries(data.changes.map((c) => [c.lot_id, true])));
+    } catch (e) { toast.error(apiError(e, 'تعذر قراءة الملف')); setPv(null); }
+    finally { setBusy(false); }
+  };
+  const pick = (f) => { if (!f) return; setFile(f); setResult(null); load(f, opt); };
+  const setO = (k, v) => { const o = { ...opt, [k]: v }; setOpt(o); if (file) load(file, o, pv?.mapping); };
+  const remap = (field, col) => load(file, opt, { ...pv.mapping, [field]: col === '' ? null : parseInt(col) });
+  const chosen = (pv?.changes || []).filter((c) => sel[c.lot_id]);
+
+  const apply = async () => {
+    if (!chosen.length) return;
+    if (!window.confirm(`تطبيق الأسعار الجديدة على ${chosen.length} دفعة؟`)) return;
+    setBusy(true);
+    try {
+      const { data } = await consignmentAPI.pricesCommit({ rows: pv.rows, ...opt, lot_ids: chosen.map((c) => c.lot_id) });
+      setResult({ ...data, printed: chosen });
+      toast.success(`تم تحديث ${data.applied} دفعة`);
+    } catch (e) { toast.error(apiError(e, 'تعذر التطبيق')); } finally { setBusy(false); }
+  };
+
+  if (result) {
+    return (
+      <Modal title="تم تحديث الأسعار" onClose={onClose} wide>
+        <p className="text-sm">حُدّث سعر <b>{result.applied}</b> دفعة. الأصناف غير الموجودة في الملف لم تتغير.</p>
+        {result.warnings.length > 0 && (
+          <div className="mt-3 bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 space-y-1">
+            {result.warnings.map((w) => <div key={w}>{w}</div>)}
+          </div>
+        )}
+        <p className="text-xs text-gray-500 mt-3">حدّث شاشة نقطة البيع على الأجهزة (أو أعد تحميلها) لتظهر الأسعار الجديدة، واطبع ملصقات جديدة للرفوف.</p>
+        <div className="flex gap-2 mt-5">
+          <button onClick={() => onPrint(result.printed.map((c) => ({ name: c.name, barcode: c.barcode, price: c.new_price, qty: Math.max(1, Math.round(c.qty_remaining || 1)) })))}
+            className="flex-1 bg-bayan-green hover:bg-bayan-dark text-white py-2 rounded-lg text-sm">طباعة ملصقات بالأسعار الجديدة</button>
+          <button onClick={onClose} className="px-5 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm">إغلاق</button>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal title="تحديث أسعار الأمانات من أودو" onClose={onClose} xwide>
+      <p className="text-xs text-gray-500">
+        صدّر المنتجات من أودو (الاسم، الباركود، سعر البيع؛ واختيارياً التكلفة أو سعر المورّد) ثم ارفع الملف.
+        تُطابَق الأصناف بالباركود ثم بالاسم، ويُطبَّق السعر على الكمية المتبقية فقط. لا يُحفظ شيء قبل «تطبيق».
+      </p>
+      <input type="file" accept=".xlsx,.csv" className="mt-3 text-sm" onChange={(e) => pick(e.target.files[0])} />
+      <div className="flex flex-wrap gap-4 mt-3 text-sm">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={opt.price_includes_vat}
+          onChange={(e) => setO('price_includes_vat', e.target.checked)} /> أسعار الملف شاملة الضريبة</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={opt.update_supplier_price}
+          onChange={(e) => setO('update_supplier_price', e.target.checked)} /> تحديث سعر المورّد (للتسعير الثابت)</label>
+        {opt.update_supplier_price && (
+          <select value={opt.supplier_price_source} onChange={(e) => setO('supplier_price_source', e.target.value)}
+            className="border rounded px-2 py-1 text-sm">
+            <option value="cost">من عمود التكلفة</option>
+            <option value="vendor_price">من عمود سعر المورّد</option>
+          </select>
+        )}
+      </div>
+      {busy && <p className="text-sm text-gray-500 mt-3">جارٍ القراءة…</p>}
+      {pv && (
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap gap-2 text-xs">
+            {pv.fields.filter((f) => ['name', 'barcode', 'price', 'cost', 'vendor_price', 'vendor'].includes(f.key)).map((f) => (
+              <label key={f.key} className="flex items-center gap-1 bg-gray-50 rounded px-2 py-1">{f.label}:
+                <select value={pv.mapping[f.key] ?? ''} onChange={(e) => remap(f.key, e.target.value)} className="bg-transparent">
+                  <option value="">—</option>
+                  {pv.headers.map((h, i) => <option key={i} value={i}>{h}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+          {pv.vat_hint && <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2 text-sm">{pv.vat_hint}</div>}
+          <div className="flex flex-wrap gap-3 text-sm">
+            <span className="bg-bayan-light/50 rounded px-2 py-1">سيتغير: <b>{pv.changes.length}</b></span>
+            <span className="bg-gray-100 rounded px-2 py-1">بلا تغيير: <b>{pv.unchanged}</b></span>
+            <span className="bg-gray-100 rounded px-2 py-1">غير موجود في نقطة البيع: <b>{pv.not_found.length}</b></span>
+            <span className="bg-gray-100 rounded px-2 py-1">أمانات ليست في الملف: <b>{pv.lots_not_in_file}</b></span>
+          </div>
+          {pv.changes.length > 0 && (
+            <div className="overflow-x-auto max-h-[45vh] border rounded-lg">
+              <table className="w-full text-xs">
+                <thead className="bg-gray-50 sticky top-0"><tr className="text-gray-600">
+                  <th className="p-2"><input type="checkbox" checked={chosen.length === pv.changes.length}
+                    onChange={(e) => setSel(Object.fromEntries(pv.changes.map((c) => [c.lot_id, e.target.checked])))} /></th>
+                  <th className="text-right p-2">الصنف</th><th className="text-right">المورّد</th><th className="text-right">المتبقي</th>
+                  <th className="text-right">السعر الحالي</th><th className="text-right">الجديد</th><th className="text-right">التغيّر</th>
+                  <th className="text-right">سعر المورّد</th><th className="text-right"></th>
+                </tr></thead>
+                <tbody>{pv.changes.map((c) => (
+                  <tr key={c.lot_id} className="border-t">
+                    <td className="p-2"><input type="checkbox" checked={!!sel[c.lot_id]} onChange={(e) => setSel({ ...sel, [c.lot_id]: e.target.checked })} /></td>
+                    <td className="p-2">{c.name}<div className="text-gray-400 font-mono" dir="ltr">{c.barcode}</div></td>
+                    <td>{c.consignor}</td><td>{c.qty_remaining}</td>
+                    <td>{n2(c.old_price)}</td><td className="font-bold">{n2(c.new_price)}</td>
+                    <td className={c.change_pct < 0 ? 'text-red-600' : 'text-green-700'} dir="ltr">{c.change_pct == null ? '' : `${c.change_pct > 0 ? '+' : ''}${c.change_pct}%`}</td>
+                    <td>{c.model === 'fixed'
+                      ? (c.new_supplier_price !== c.old_supplier_price ? `${n2(c.old_supplier_price)} ← ${n2(c.new_supplier_price)}` : n2(c.old_supplier_price))
+                      : <span className="text-gray-400">نسبة</span>}</td>
+                    <td className="text-amber-600">{c.warning ? '⚠ بلا هامش' : ''}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+          )}
+          {pv.not_found.length > 0 && (
+            <details className="text-xs text-gray-500"><summary>أصناف في الملف لا توجد كأمانة متاحة ({pv.not_found.length})</summary>
+              <div className="mt-1">{pv.not_found.slice(0, 200).map((x) => `${x.name}${x.barcode ? ` (${x.barcode})` : ''}`).join('، ')}</div>
+            </details>
+          )}
+          <div className="flex gap-2 pt-2">
+            <button onClick={apply} disabled={busy || !chosen.length}
+              className="flex-1 bg-bayan-green hover:bg-bayan-dark text-white py-2 rounded-lg text-sm disabled:opacity-50">تطبيق على {chosen.length} دفعة</button>
+            <button onClick={onClose} className="px-5 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm">إلغاء</button>
           </div>
         </div>
       )}

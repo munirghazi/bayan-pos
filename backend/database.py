@@ -836,6 +836,24 @@ class ConsignmentLedger(Base):
     created_at = Column(DateTime, server_default=text("now()"))
 
 
+class ConsignmentPriceChange(Base):
+    """A change of a consigned lot's selling price (release 2o). Insert-only log."""
+    __tablename__ = "consignment_price_changes"
+    id = Column(Integer, primary_key=True)
+    tenant_id = _tenant_col()
+    consignment_item_id = Column(Integer, ForeignKey("consignment_items.id", ondelete="CASCADE"), nullable=False)
+    consignor_id = Column(Integer, ForeignKey("consignors.id", ondelete="CASCADE"), nullable=False)
+    qty_remaining = Column(Numeric(14, 3, asdecimal=False), nullable=True)
+    old_unit_price = Column(Numeric(12, 2, asdecimal=False), nullable=False)
+    new_unit_price = Column(Numeric(12, 2, asdecimal=False), nullable=False)
+    old_supplier_price = Column(Numeric(12, 2, asdecimal=False), nullable=True)
+    new_supplier_price = Column(Numeric(12, 2, asdecimal=False), nullable=True)
+    source = Column(String(10), nullable=False, default="manual")      # manual | odoo
+    note = Column(Text, nullable=True)
+    changed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=text("now()"))
+
+
 class ReportSchedule(Base):
     """A report e-mailed on a schedule (release 2n)."""
     __tablename__ = "report_schedules"

@@ -619,3 +619,80 @@ def import_commit(req: ImportCommit, db: Session = Depends(get_db),
                  detail=f"imported {out['imported']}, skipped {len(out['skipped'])}, "
                         f"new vendors {len(out['created_vendors'])}")
     return out
+
+
+# ===================================================================== 2o: selling-price changes
+
+class PriceChange(BaseModel):
+    unit_price: float                       # new retail price, VAT inclusive
+    supplier_price: float | None = None     # fixed model only, before supplier VAT
+    note: str | None = None
+
+
+@router.put("/items/{item_id}/price")
+def change_lot_price(item_id: int, req: PriceChange, db: Session = Depends(get_db),
+                     user: User = Depends(require_perm("consignment"))):
+    import consignment_prices as cp
+    from tenant_audit import tenant_audit
+    ci = (db.query(ConsignmentItem).filter(ConsignmentItem.id == item_id).with_for_update().first())
+    if ci is None:
+        raise HTTPException(status_code=404, detail="الدفعة غير موجودة")
+    res = cp.apply_change(db, ci, req.unit_price, req.supplier_price, source="manual", user=user, note=req.note)
+    if res is None:
+        return {"changed": False}
+    tenant_audit(db, user, "consignment.price",
+                 detail=f"lot {ci.id}: {res['old_price']:.2f} -> {res['new_price']:.2f}")
+    db.commit()
+    return {"changed": True, **res, "lot": _lot_dict(db, ci)}
+
+
+@router.get("/items/{item_id}/price-history")
+def lot_price_history(item_id: int, db: Session = Depends(get_db),
+                      user: User = Depends(require_perm("consignment"))):
+    from database import ConsignmentPriceChange
+    names = {r[0]: r[1] for r in db.execute(text("SELECT id, full_name FROM users")).all()}
+    rows = (db.query(ConsignmentPriceChange).filter(ConsignmentPriceChange.consignment_item_id == item_id)
+            .order_by(ConsignmentPriceChange.id.desc()).all())
+    return [{"at": r.created_at.isoformat() if r.created_at else None, "by": names.get(r.changed_by),
+             "source": r.source, "old_price": r.old_unit_price, "new_price": r.new_unit_price,
+             "old_supplier_price": r.old_supplier_price, "new_supplier_price": r.new_supplier_price,
+             "qty_remaining": r.qty_remaining, "note": r.note} for r in rows]
+
+
+@router.post("/prices/preview")
+async def prices_preview(file: UploadFile = File(...), mapping: str | None = Form(None),
+                         options: str | None = Form(None), db: Session = Depends(get_db),
+                         user: User = Depends(require_perm("consignment"))):
+    """Read an Odoo product export and show old → new prices of the consigned lots on hand."""
+    import json
+    import consignment_prices as cp
+    parsed = await import_preview(file=file, mapping=mapping, db=db, user=user)
+    try:
+        opts = json.loads(options) if options else {}
+    except ValueError:
+        raise HTTPException(status_code=400, detail="خيارات غير صحيحة")
+    if "price" not in parsed["mapping"]:
+        raise HTTPException(status_code=400, detail="لم يُعثر على عمود سعر البيع — اختر الأعمدة يدوياً")
+    return {**{k: parsed[k] for k in ("headers", "mapping", "fields", "rows", "skipped_group_rows")},
+            **cp.plan(db, parsed["rows"], opts)}
+
+
+class PricesCommit(BaseModel):
+    rows: list[dict]
+    price_includes_vat: bool = False
+    update_supplier_price: bool = False
+    supplier_price_source: str = "cost"
+    lot_ids: list[int] | None = None
+
+
+@router.post("/prices/commit")
+def prices_commit(req: PricesCommit, db: Session = Depends(get_db),
+                  user: User = Depends(require_perm("consignment"))):
+    import consignment_prices as cp
+    from tenant_audit import tenant_audit
+    if len(req.rows) > 5000:
+        raise HTTPException(status_code=400, detail="الحد الأقصى 5000 صف")
+    out = cp.commit(db, req.rows, req.model_dump(exclude={"rows", "lot_ids"}), user, req.lot_ids)
+    tenant_audit(db, user, "consignment.prices_odoo", detail=f"applied {out['applied']}")
+    db.commit()
+    return out

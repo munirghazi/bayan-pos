@@ -187,6 +187,16 @@ export const consignmentAPI = {
     return api.post('/consignment/import/preview', fd);
   },
   importCommit: (data) => api.post('/consignment/import/commit', data),
+  changePrice: (id, data) => api.put(`/consignment/items/${id}/price`, data),
+  priceHistory: (id) => api.get(`/consignment/items/${id}/price-history`),
+  pricesPreview: (file, options, mapping) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('options', JSON.stringify(options || {}));
+    if (mapping) fd.append('mapping', JSON.stringify(mapping));
+    return api.post('/consignment/prices/preview', fd);
+  },
+  pricesCommit: (data) => api.post('/consignment/prices/commit', data),
 };
 
 export const returnsAPI = {
