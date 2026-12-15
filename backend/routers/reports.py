@@ -48,12 +48,18 @@ def get_dashboard(db: Session = Depends(get_db), current_user: User = Depends(ge
                   caps: dict = Depends(get_tenant_caps)):
     t0, t1 = _day_bounds_utc(datetime.now(KSA).date())
 
-    today_sales = db.query(func.coalesce(func.sum(Sale.total), 0)).filter(
-        Sale.issued_at >= t0, Sale.issued_at < t1).scalar()
-    today_sales_count = db.query(func.count(Sale.id)).filter(
-        Sale.issued_at >= t0, Sale.issued_at < t1).scalar()
-    total_sales = db.query(func.coalesce(func.sum(Sale.total), 0)).scalar()
-    total_sales_count = db.query(func.count(Sale.id)).scalar()
+    def totals(model, lo=None, hi=None):
+        q = db.query(func.coalesce(func.sum(model.total), 0), func.count(model.id))
+        if lo is not None:
+            q = q.filter(model.issued_at >= lo, model.issued_at < hi)
+        amount, count = q.one()
+        return _f(amount), int(count or 0)
+
+    # sales are net of credit notes: a return counts on the day it was issued
+    today_gross, today_sales_count = totals(Sale, t0, t1)
+    today_returns, today_returns_count = totals(Return, t0, t1)
+    all_gross, total_sales_count = totals(Sale)
+    all_returns, all_returns_count = totals(Return)
 
     # Low stock: a product's reorder level (5 when none is set). A bundle has no
     # stock of its own, so it is judged by how many can be assembled now.
@@ -67,16 +73,19 @@ def get_dashboard(db: Session = Depends(get_db), current_user: User = Depends(ge
             low_stock.append((p, avail))
     low_stock.sort(key=lambda t: t[1])
     recent_sales = db.query(Sale).order_by(Sale.issued_at.desc(), Sale.id.desc()).limit(5).all()
+    recent_returns = db.query(Return).order_by(Return.issued_at.desc(), Return.id.desc()).limit(5).all()
 
     out = {
         "donations_enabled": bool(caps.get("donations_enabled")),
         "today": {
-            "sales_total": _f(today_sales),
-            "sales_count": today_sales_count,
+            "sales_total": _f(today_gross - today_returns),      # net of credit notes
+            "sales_gross": today_gross, "sales_count": today_sales_count,
+            "returns_total": today_returns, "returns_count": today_returns_count,
         },
         "all_time": {
-            "sales_total": _f(total_sales),
-            "sales_count": total_sales_count,
+            "sales_total": _f(all_gross - all_returns),
+            "sales_gross": all_gross, "sales_count": total_sales_count,
+            "returns_total": all_returns, "returns_count": all_returns_count,
         },
         "low_stock": [{"id": p.id, "name": p.name, "stock": a, "is_kit": p.is_kit}
                       for p, a in low_stock[:30]],
@@ -89,7 +98,20 @@ def get_dashboard(db: Session = Depends(get_db), current_user: User = Depends(ge
             "created_at": inv.iso_z(s.issued_at),
             "user_name": s.user.full_name if s.user else None,
         } for s in recent_sales],
+        # invoices and credit notes together, newest first
+        "recent_documents": sorted([
+            {"kind": "sale", "id": s.id, "number": s.invoice_number, "total": _f(s.total),
+             "payment_method": s.payment_method, "issued_at": inv.iso_z(s.issued_at),
+             "user_name": s.user.full_name if s.user else None, "_ts": s.issued_at} for s in recent_sales] + [
+            {"kind": "return", "id": r.id, "number": r.credit_note_number, "total": -_f(r.total),
+             "payment_method": r.refund_method, "issued_at": inv.iso_z(r.issued_at),
+             "original_invoice_number": r.original_invoice_number, "_ts": r.issued_at} for r in recent_returns],
+            # credit notes are stamped to the second: on a tie, the note comes after its invoice
+            key=lambda d: (d["_ts"].replace(microsecond=0), d["kind"] == "return", d["id"]), reverse=True)[:6],
     }
+
+    for d in out["recent_documents"]:
+        d.pop("_ts")
 
     if caps.get("donations_enabled"):
         live = db.query(Donation).filter(Donation.status == "issued")

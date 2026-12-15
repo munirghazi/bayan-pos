@@ -314,3 +314,21 @@ def test_schedule_crud_and_runner(client, monkeypatch):
     assert row["is_active"] is False and row["last_status"] == "skipped"
 
     assert client.delete(f"/api/reports/center/schedules/{s['id']}", headers=h).json()["deleted"] is True
+
+
+def test_dashboard_sales_are_net_of_returns(client):
+    h = login(client)
+    before = client.get("/api/reports/dashboard", headers=h).json()
+    cat = _category(client, h)
+    pid = _product(client, h, cat, price=115, cost=50, stock=5)
+    s = _sell(client, h, [{"product_id": pid, "quantity": 2}])                  # 230.00
+    r = client.post("/api/returns/", headers=h, json={"sale_id": s["id"], "reason": "x",
+                                                      "items": [{"product_id": pid, "quantity": 1}]})
+    assert r.status_code == 200, r.text
+    after = client.get("/api/reports/dashboard", headers=h).json()
+    for k in ("today", "all_time"):
+        assert round(after[k]["sales_total"] - before[k]["sales_total"], 2) == 115.0      # 230 − 115
+        assert round(after[k]["sales_gross"] - before[k]["sales_gross"], 2) == 230.0
+        assert after[k]["returns_count"] - before[k]["returns_count"] == 1
+    top = after["recent_documents"][0]
+    assert top["kind"] == "return" and top["total"] == -115.0

@@ -93,9 +93,9 @@ export default function Dashboard() {
       <div className={`grid grid-cols-1 md:grid-cols-2 ${donationsOn ? 'lg:grid-cols-4' : ''} gap-4`}>
         <StatCard
           icon={HiOutlineCash}
-          label="مبيعات اليوم"
+          label="صافي مبيعات اليوم"
           value={sarSuffix(data.today.sales_total)}
-          subValue={`${data.today.sales_count} عملية`}
+          subValue={`${data.today.sales_count} فاتورة${data.today.returns_count ? ` · ${data.today.returns_count} مرتجع (−${Number(data.today.returns_total).toFixed(2)})` : ''}`}
           color="green"
         />
         {donationsOn && <StatCard
@@ -107,9 +107,9 @@ export default function Dashboard() {
         />}
         <StatCard
           icon={HiOutlineShoppingCart}
-          label="إجمالي المبيعات"
+          label="صافي المبيعات"
           value={sarSuffix(data.all_time.sales_total)}
-          subValue={`${data.all_time.sales_count} عملية`}
+          subValue={`${data.all_time.sales_count} فاتورة${data.all_time.returns_count ? ` · ${data.all_time.returns_count} مرتجع (−${Number(data.all_time.returns_total).toFixed(2)})` : ''}`}
           color="blue"
         />
         {donationsOn && <StatCard
@@ -125,23 +125,27 @@ export default function Dashboard() {
         {/* Recent Sales */}
         <div className="bg-white rounded-xl shadow-sm border p-6">
           <h2 className="text-lg font-bold text-gray-800 mb-4">آخر المبيعات</h2>
-          {data.recent_sales.length === 0 ? (
+          {(data.recent_documents || []).length === 0 ? (
             <p className="text-gray-400 text-center py-8">لا توجد مبيعات بعد</p>
           ) : (
             <div className="space-y-3">
-              {data.recent_sales.map((sale) => (
-                <div key={sale.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+              {data.recent_documents.map((d) => (
+                <div key={`${d.kind}-${d.id}`} className={`flex items-center justify-between p-3 rounded-lg ${d.kind === 'return' ? 'bg-red-50' : 'bg-gray-50'}`}>
                   <div>
-                    <p className="font-medium text-gray-700">فاتورة <span dir="ltr">{sale.invoice_number}</span></p>
+                    <p className="font-medium text-gray-700">
+                      {d.kind === 'return' ? 'إشعار دائن' : 'فاتورة'} <span dir="ltr">{d.number}</span>
+                    </p>
                     <p className="text-xs text-gray-500">
-                      {sale.user_name} • {paymentMethodAr[sale.payment_method]}
+                      {d.kind === 'return'
+                        ? <>مرتجع من <span dir="ltr">{d.original_invoice_number}</span>{d.payment_method ? ` • ${paymentMethodAr[d.payment_method] || d.payment_method}` : ''}</>
+                        : <>{d.user_name} • {paymentMethodAr[d.payment_method]}</>}
                     </p>
                   </div>
                   <div className="text-left">
-                    <p className="font-bold text-bayan-green">{sale.total.toFixed(2)} <SarIcon size={13} /></p>
-                    <p className="text-xs text-gray-400">
-                      {fmtTime(sale.issued_at)}
+                    <p className={`font-bold ${d.kind === 'return' ? 'text-red-600' : 'text-bayan-green'}`} dir="ltr">
+                      {d.total.toFixed(2)} <SarIcon size={13} />
                     </p>
+                    <p className="text-xs text-gray-400">{fmtTime(d.issued_at)}</p>
                   </div>
                 </div>
               ))}
